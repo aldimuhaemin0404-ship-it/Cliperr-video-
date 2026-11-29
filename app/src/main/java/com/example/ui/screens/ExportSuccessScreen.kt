@@ -77,6 +77,7 @@ fun ExportSuccessScreen(
     exportedClip: ExportedClip?,
     shareCaption: String?,
     onGetShareUri: (ExportedClip) -> Uri?,
+    onSaveToGallery: (ExportedClip) -> Unit = {},
     onOpenShareSheet: (ExportedClip) -> Unit,
     onShareFeedback: (String) -> Unit,
     onEditAgain: () -> Unit,
@@ -168,6 +169,21 @@ fun ExportSuccessScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
+
+                    if (!exportedClip?.galleryUri.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = StudioEmerald.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, StudioEmerald.copy(alpha = 0.55f))
+                        ) {
+                            Text(
+                                text = "Tersimpan di Galeri HP • Movies/AIClipper",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = StudioEmerald,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -295,26 +311,53 @@ fun ExportSuccessScreen(
                         }
                     }
 
+                    if (exportedClip != null && exportedClip.galleryUri.isNullOrBlank()) {
+                        SecondarySuccessButton(
+                            icon = Icons.Filled.FolderOpen,
+                            label = "Simpan Langsung ke Galeri HP",
+                            onClick = { onSaveToGallery(exportedClip) },
+                            testTag = "export_success_save_gallery_button"
+                        )
+                    }
+
                     // Buka di Galeri
                     SecondarySuccessButton(
                         icon = Icons.Filled.FolderOpen,
                         label = stringResource(R.string.export_success_open_gallery),
                         onClick = {
                             val clip = exportedClip
-                            val targetUri = clip?.galleryUri?.let { Uri.parse(it) }
-                                ?: clip?.let { onGetShareUri(it) }
-                            if (targetUri != null) {
-                                val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                                    setDataAndType(targetUri, "video/mp4")
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
+                            val galleryUri = clip?.galleryUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                            val shareUri = clip?.let { onGetShareUri(it) }
+                            val openedGallery = if (galleryUri != null) {
                                 runCatching {
-                                    context.startActivity(viewIntent)
-                                }.onFailure {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW).apply {
+                                            setDataAndType(galleryUri, "video/mp4")
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                    )
+                                    true
+                                }.getOrDefault(false)
+                            } else {
+                                false
+                            }
+                            if (!openedGallery) {
+                                val openedFallback = if (shareUri != null) {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW).apply {
+                                                setDataAndType(shareUri, "video/mp4")
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                        )
+                                        true
+                                    }.getOrDefault(false)
+                                } else {
+                                    false
+                                }
+                                if (!openedFallback) {
                                     onOpenExportsHistory()
                                 }
-                            } else {
-                                onOpenExportsHistory()
                             }
                         },
                         testTag = "export_success_open_gallery_button"

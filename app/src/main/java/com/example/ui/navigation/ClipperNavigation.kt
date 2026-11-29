@@ -551,8 +551,15 @@ private fun AuthenticatedAiClipperContent(
                                     onResetFilters = viewModel::resetStudioFilters,
                                     onSuggestTimestamps = viewModel::suggestTimestampsForStudio,
                                     onExportManualClip = {
-                                        viewModel.prepareManualClipForExportSettings { segId ->
-                                            navController.navigate("export_settings/$segId")
+                                        viewModel.exportManualStudioClip { clip ->
+                                            lastCompletedExport = clip
+                                            viewModel.resetExportState()
+                                            navController.navigate(ROUTE_EXPORT_SUCCESS) {
+                                                launchSingleTop = true
+                                            }
+                                            if (autoOpenShareSheet) {
+                                                viewModel.openShareSheetForClip(clip)
+                                            }
                                         }
                                     },
                                     onEnqueueManualClip = {
@@ -760,6 +767,19 @@ private fun AuthenticatedAiClipperContent(
                                         viewModel.loadSegmentForEditor(segmentId)
                                     }
                                 }
+                                LaunchedEffect(exportProgress) {
+                                    val completed = exportProgress as? ExportProgressState.Completed
+                                    if (completed != null) {
+                                        lastCompletedExport = completed.exportedClip
+                                        viewModel.resetExportState()
+                                        navController.navigate(ROUTE_EXPORT_SUCCESS) {
+                                            launchSingleTop = true
+                                        }
+                                        if (autoOpenShareSheet) {
+                                            viewModel.openShareSheetForClip(completed.exportedClip)
+                                        }
+                                    }
+                                }
                                 ClipEditorScreen(
                                     editorState = editorState,
                                     exportProgress = exportProgress,
@@ -799,6 +819,9 @@ private fun AuthenticatedAiClipperContent(
                                     onGenerateSubtitles = viewModel::generateSubtitlesForActiveSegment,
                                     onUpdateSubtitleCue = viewModel::updateSubtitleCueText,
                                     onSaveChanges = viewModel::saveEditorChanges,
+                                    onSaveDirectToGallery = { seg, srcUri ->
+                                        viewModel.exportSegment(seg, srcUri)
+                                    },
                                     onOpenExportSettings = {
                                         val segId = editorState.segment?.id ?: segmentId
                                         navController.navigate("export_settings/$segId")
@@ -882,6 +905,7 @@ private fun AuthenticatedAiClipperContent(
                                     exportedClip = fallbackClip,
                                     shareCaption = resolvedCaption,
                                     onGetShareUri = viewModel::getShareUri,
+                                    onSaveToGallery = viewModel::saveExportToGallery,
                                     onOpenShareSheet = viewModel::openShareSheetForClip,
                                     onShareFeedback = viewModel::postStatusMessage,
                                     onEditAgain = {

@@ -47,7 +47,7 @@
     <string name="studio_range_end_label">Akhir</string>
     <string name="studio_range_set_playhead">Dari Posisi</string>
     <string name="studio_range_preview_clip">Putar Klip</string>
-    <string name="studio_range_export_now">Potong &amp; Ekspor MP4</string>
+    <string name="studio_range_export_now">Simpan ke Galeri HP</string>
     <string name="studio_suggest_timestamps">Sarankan Timestamp Klip (AI)</string>
     <string name="studio_suggesting_timestamps">Menganalisis frame &amp; metadata…</string>
     <string name="studio_suggested_ranges_title">Rekomendasi Rentang Waktu (Gemini AI)</string>
@@ -108,8 +108,8 @@
     <string name="editor_generating_subtitles">Menganalisis audio &amp; visual klip…</string>
     <string name="editor_subtitles_list_title">Subtitle Tersinkronisasi (Gemini AI)</string>
     <string name="editor_save_changes">Simpan Perubahan</string>
-    <string name="editor_save_video_cta">Simpan Video</string>
-    <string name="editor_export_clip">Render &amp; Ekspor MP4</string>
+    <string name="editor_save_video_cta">Simpan Langsung ke Galeri HP</string>
+    <string name="editor_export_clip">Atur Resolusi &amp; Ekspor</string>
     <string name="editor_cancel_export">Batalkan Render</string>
 
     <!-- Export Settings HD Screen -->

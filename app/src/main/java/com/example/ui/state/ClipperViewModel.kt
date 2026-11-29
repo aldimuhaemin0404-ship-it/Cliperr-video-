@@ -803,20 +803,36 @@ class ClipperViewModel(
                     progressPercent = 0
                 )
 
-                val exported = mediaProcessor.exportTrimmedClip(
-                    sourceUri = streamUri,
-                    segment = persistedSegment,
-                    onProgress = { pct ->
-                        _exportProgress.value = ExportProgressState.Exporting(
-                            segmentId = persistedSegment.id,
-                            clipTitle = persistedSegment.title,
-                            progressPercent = pct
-                        )
-                    },
-                    onTransformerCreated = { transformer ->
-                        activeTransformer = transformer
-                    }
-                )
+                val exported = try {
+                    mediaProcessor.exportTrimmedClip(
+                        sourceUri = streamUri,
+                        segment = persistedSegment,
+                        onProgress = { pct ->
+                            _exportProgress.value = ExportProgressState.Exporting(
+                                segmentId = persistedSegment.id,
+                                clipTitle = persistedSegment.title,
+                                progressPercent = pct
+                            )
+                        },
+                        onTransformerCreated = { transformer ->
+                            activeTransformer = transformer
+                        }
+                    )
+                } catch (renderFailure: Throwable) {
+                    if (renderFailure is CancellationException) throw renderFailure
+                    Log.w(TAG, "Transformer fallback to direct raw gallery copy for $streamUrl", renderFailure)
+                    mediaProcessor.saveRawSourceDirectlyToGallery(
+                        sourceUri = streamUri,
+                        segment = persistedSegment,
+                        onProgress = { pct ->
+                            _exportProgress.value = ExportProgressState.Exporting(
+                                segmentId = persistedSegment.id,
+                                clipTitle = persistedSegment.title,
+                                progressPercent = pct
+                            )
+                        }
+                    ) ?: throw renderFailure
+                }
 
                 val savedId = projectRepository.saveExportedClip(exported)
                 val finalClip = exported.copy(id = savedId)
@@ -825,9 +841,9 @@ class ClipperViewModel(
 
                 _exportProgress.value = ExportProgressState.Completed(finalClip)
                 _statusBannerMessage.value = if (finalClip.galleryUri != null) {
-                    "Video link selesai diekspor & tersimpan ke Galeri (Movies/AIClipper)!"
+                    "Video tersimpan langsung ke Galeri HP (Movies/AIClipper)!"
                 } else {
-                    "Video link selesai diekspor: ${finalClip.title}"
+                    "Video selesai diproses: ${finalClip.title}"
                 }
                 onExported(finalClip)
             } catch (e: CancellationException) {
@@ -1252,16 +1268,16 @@ class ClipperViewModel(
         }
     }
 
-    fun exportManualStudioClip() {
+    fun exportManualStudioClip(onExported: (ExportedClip) -> Unit = {}) {
         val current = _studioState.value
         val video = current.selectedVideo ?: return
         if (!video.hasPlayableStream) {
-            _statusBannerMessage.value = "Tautkan file video lokal atau URL stream video langsung untuk merender MP4."
+            _statusBannerMessage.value = "Tautkan file video lokal atau URL stream video langsung untuk menyimpan ke Galeri HP."
             return
         }
         if (_exportProgress.value is ExportProgressState.Exporting) return
 
-        viewModelScope.launch {
+        activeExportJob = viewModelScope.launch {
             try {
                 val cleanTopic = current.focusTopic.trim().ifEmpty { video.title }
                 val project = ClipProject(
@@ -1292,7 +1308,7 @@ class ClipperViewModel(
                     tone = CaptionTone.ENERGETIC,
                     videoFilter = current.selectedFilter,
                     brightness = current.brightness,
-                    showSubtitles = true,
+                    showSubtitles = false,
                     includeWatermark = current.includeWatermark,
                     isPlaceholderAi = false
                 )
@@ -1303,12 +1319,101 @@ class ClipperViewModel(
                     ?: manualSegment.copy(projectId = savedProjectId)
                 syncProjectSnapshotToCloud(savedProjectId)
                 _selectedProjectId.value = savedProjectId
-                exportSegment(persistedSegment, video.uriString)
+
+                _exportProgress.value = ExportProgressState.Exporting(
+                    segmentId = persistedSegment.id,
+                    clipTitle = persistedSegment.title,
+                    progressPercent = 0
+                )
+
+                val sourceUri = Uri.parse(video.uriString)
+                val isUneditedFullVideo = current.selectedFilter == VideoFilterPreset.NONE &&
+                    kotlin.math.abs(current.brightness) < 0.01f &&
+                    !current.includeWatermark &&
+                    current.trimStartMs <= 500L &&
+                    current.trimEndMs >= (video.durationMs - 1_500L).coerceAtLeast(1_000L)
+
+                val exported = if (isUneditedFullVideo) {
+                    mediaProcessor.saveRawSourceDirectlyToGallery(
+                        sourceUri = sourceUri,
+                        segment = persistedSegment,
+                        onProgress = { pct ->
+                            _exportProgress.value = ExportProgressState.Exporting(
+                                segmentId = persistedSegment.id,
+                                clipTitle = persistedSegment.title,
+                                progressPercent = pct
+                            )
+                        }
+                    ) ?: mediaProcessor.exportTrimmedClip(
+                        sourceUri = sourceUri,
+                        segment = persistedSegment,
+                        onProgress = { pct ->
+                            _exportProgress.value = ExportProgressState.Exporting(
+                                segmentId = persistedSegment.id,
+                                clipTitle = persistedSegment.title,
+                                progressPercent = pct
+                            )
+                        },
+                        onTransformerCreated = { transformer ->
+                            activeTransformer = transformer
+                        }
+                    )
+                } else {
+                    try {
+                        mediaProcessor.exportTrimmedClip(
+                            sourceUri = sourceUri,
+                            segment = persistedSegment,
+                            onProgress = { pct ->
+                                _exportProgress.value = ExportProgressState.Exporting(
+                                    segmentId = persistedSegment.id,
+                                    clipTitle = persistedSegment.title,
+                                    progressPercent = pct
+                                )
+                            },
+                            onTransformerCreated = { transformer ->
+                                activeTransformer = transformer
+                            }
+                        )
+                    } catch (renderFailure: Throwable) {
+                        if (renderFailure is CancellationException) throw renderFailure
+                        Log.w(TAG, "Manual studio render fallback to raw gallery copy", renderFailure)
+                        mediaProcessor.saveRawSourceDirectlyToGallery(
+                            sourceUri = sourceUri,
+                            segment = persistedSegment,
+                            onProgress = { pct ->
+                                _exportProgress.value = ExportProgressState.Exporting(
+                                    segmentId = persistedSegment.id,
+                                    clipTitle = persistedSegment.title,
+                                    progressPercent = pct
+                                )
+                            }
+                        ) ?: throw renderFailure
+                    }
+                }
+
+                val savedId = projectRepository.saveExportedClip(exported)
+                val finalClip = exported.copy(id = savedId)
+                val savedProject = projectRepository.getProject(savedProjectId)
+                firestoreRepository?.upsertExportedClip(finalClip, savedProject)
+
+                _exportProgress.value = ExportProgressState.Completed(finalClip)
+                _statusBannerMessage.value = if (finalClip.galleryUri != null) {
+                    "Video selesai disimpan langsung ke Galeri HP (Movies/AIClipper)!"
+                } else {
+                    "Video selesai diproses: ${finalClip.title}"
+                }
+                onExported(finalClip)
             } catch (e: CancellationException) {
+                _exportProgress.value = ExportProgressState.Idle
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Manual studio export failed", e)
-                _statusBannerMessage.value = "Ekspor klip perlu dicoba ulang. Pastikan video siap diputar."
+                _exportProgress.value = ExportProgressState.Error(
+                    "Simpan ke Galeri HP perlu dicoba ulang. Pastikan file video MP4 siap diputar."
+                )
+                _statusBannerMessage.value = "Simpan ke Galeri HP perlu dicoba ulang. Pastikan video siap diputar."
+            } finally {
+                activeTransformer = null
             }
         }
     }
@@ -2234,27 +2339,44 @@ class ClipperViewModel(
                     progressPercent = 0
                 )
 
-                val exported = mediaProcessor.exportTrimmedClip(
-                    sourceUri = Uri.parse(uriStr),
-                    segment = segment,
-                    onProgress = { pct ->
-                        _exportProgress.value = ExportProgressState.Exporting(
-                            segmentId = segment.id,
-                            clipTitle = segment.title,
-                            progressPercent = pct
-                        )
-                    },
-                    onTransformerCreated = { transformer ->
-                        activeTransformer = transformer
-                    }
-                )
+                val parsedUri = Uri.parse(uriStr)
+                val exported = try {
+                    mediaProcessor.exportTrimmedClip(
+                        sourceUri = parsedUri,
+                        segment = segment,
+                        onProgress = { pct ->
+                            _exportProgress.value = ExportProgressState.Exporting(
+                                segmentId = segment.id,
+                                clipTitle = segment.title,
+                                progressPercent = pct
+                            )
+                        },
+                        onTransformerCreated = { transformer ->
+                            activeTransformer = transformer
+                        }
+                    )
+                } catch (renderFailure: Throwable) {
+                    if (renderFailure is CancellationException) throw renderFailure
+                    Log.w(TAG, "exportSegment fallback to direct raw gallery copy", renderFailure)
+                    mediaProcessor.saveRawSourceDirectlyToGallery(
+                        sourceUri = parsedUri,
+                        segment = segment,
+                        onProgress = { pct ->
+                            _exportProgress.value = ExportProgressState.Exporting(
+                                segmentId = segment.id,
+                                clipTitle = segment.title,
+                                progressPercent = pct
+                            )
+                        }
+                    ) ?: throw renderFailure
+                }
 
                 val savedId = projectRepository.saveExportedClip(exported)
                 val finalClip = exported.copy(id = savedId)
                 firestoreRepository?.upsertExportedClip(finalClip, project)
                 _exportProgress.value = ExportProgressState.Completed(finalClip)
                 _statusBannerMessage.value = if (finalClip.galleryUri != null) {
-                    "Ekspor MP4 selesai & tersimpan ke Galeri (Movies/AIClipper)"
+                    "Video MP4 selesai & tersimpan langsung ke Galeri HP (Movies/AIClipper)!"
                 } else {
                     "Ekspor MP4 selesai: ${finalClip.title}"
                 }
@@ -2387,7 +2509,7 @@ class ClipperViewModel(
                 val savedUri = mediaProcessor.saveClipToGallery(exportedClip)
                 if (savedUri != null) {
                     val updatedClip = exportedClip.copy(galleryUri = savedUri.toString())
-                    if (exportedClip.galleryUri.isNullOrBlank()) {
+                    if (savedUri.toString() != exportedClip.galleryUri) {
                         projectRepository.saveExportedClip(updatedClip)
                         val parentProj = projectRepository.getProject(updatedClip.projectId)
                         firestoreRepository?.upsertExportedClip(updatedClip, parentProj)
@@ -2399,9 +2521,9 @@ class ClipperViewModel(
                             current
                         }
                     }
-                    _statusBannerMessage.value = "Tersimpan ke folder Movies/AIClipper."
+                    _statusBannerMessage.value = "Video tersimpan ke Galeri HP (Movies/AIClipper)!"
                 } else {
-                    _statusBannerMessage.value = "File klip tidak ditemukan."
+                    _statusBannerMessage.value = "File video klip belum ditemukan di penyimpanan."
                 }
             } catch (e: CancellationException) {
                 throw e

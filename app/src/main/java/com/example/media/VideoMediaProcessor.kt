@@ -137,6 +137,83 @@ class VideoMediaProcessor(private val context: Context) {
         }
     }
 
+    suspend fun saveRawSourceDirectlyToGallery(
+        sourceUri: Uri,
+        segment: ClipSegment,
+        onProgress: (Int) -> Unit = {}
+    ): ExportedClip? = withContext(Dispatchers.IO) {
+        onProgress(15)
+        val localSourceUri = when (sourceUri.scheme?.lowercase()) {
+            "http", "https" -> downloadRemoteVideoForExport(sourceUri) ?: return@withContext null
+            else -> resolveDurableLocalUri(sourceUri)
+        }
+        onProgress(55)
+
+        val clipsDir = File(context.filesDir, "clips").apply {
+            if (!exists()) mkdirs()
+        }
+        val safeTitle = segment.title
+            .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+            .take(28)
+            .ifBlank { "clip" }
+        val outputFile = File(clipsDir, "${safeTitle}_${System.currentTimeMillis()}.mp4")
+
+        val copied = runCatching {
+            val scheme = localSourceUri.scheme?.lowercase()
+            if (scheme == "file" && !localSourceUri.path.isNullOrBlank()) {
+                File(localSourceUri.path!!).inputStream().use { input ->
+                    FileOutputStream(outputFile).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            } else {
+                context.contentResolver.openInputStream(localSourceUri)?.use { input ->
+                    FileOutputStream(outputFile).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            }
+            outputFile.exists() && outputFile.length() > 4096L
+        }.getOrDefault(false)
+
+        if (!copied) {
+            runCatching { if (outputFile.exists()) outputFile.delete() }
+            return@withContext null
+        }
+
+        val retriever = MediaMetadataRetriever()
+        val verifiedVideo = runCatching {
+            retriever.setDataSource(outputFile.absolutePath)
+            val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
+            val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            (hasVideo == "yes" || dur > 0L) to dur
+        }.getOrNull()
+        runCatching { retriever.release() }
+
+        if (verifiedVideo == null || !verifiedVideo.first) {
+            runCatching { if (outputFile.exists()) outputFile.delete() }
+            return@withContext null
+        }
+
+        val effectiveDurationMs = verifiedVideo.second.takeIf { it > 0L } ?: segment.durationMs
+        onProgress(85)
+        val galleryUri = saveFileToGallery(outputFile, effectiveDurationMs)
+            ?: return@withContext null
+        onProgress(100)
+
+        ExportedClip(
+            projectId = segment.projectId,
+            segmentId = segment.id,
+            title = segment.title,
+            filePath = outputFile.absolutePath,
+            durationMs = effectiveDurationMs,
+            fileSizeBytes = outputFile.length(),
+            aspectRatio = segment.aspectRatio,
+            galleryUri = galleryUri.toString(),
+            exportedAtMs = System.currentTimeMillis()
+        )
+    }
+
     private suspend fun downloadRemoteVideoForExport(uri: Uri): Uri? = withContext(Dispatchers.IO) {
         val safeUrl = UrlSecurityValidator.normalizeAndValidateExternalHttpUrl(uri.toString())
             ?: return@withContext null
@@ -844,15 +921,35 @@ class VideoMediaProcessor(private val context: Context) {
         return runCatching { ownedFile.exists() && ownedFile.delete() }.getOrDefault(false)
     }
 
+    fun isGalleryUriAccessible(uriString: String?): Boolean {
+        if (uriString.isNullOrBlank()) return false
+        return runCatching {
+            val uri = Uri.parse(uriString)
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+        }.getOrDefault(false)
+    }
+
     suspend fun saveClipToGallery(exportedClip: ExportedClip): Uri? {
-        val ownedFile = resolveOwnedExportFile(exportedClip.filePath) ?: return null
-        return saveFileToGallery(ownedFile, exportedClip.durationMs)
+        val ownedFile = resolveOwnedExportFile(exportedClip.filePath)
+        if (ownedFile != null && ownedFile.exists() && ownedFile.length() > 0L) {
+            return saveFileToGallery(ownedFile, exportedClip.durationMs)
+        }
+        val rawFile = exportedClip.filePath.takeIf { it.isNotBlank() }?.let { File(it) }
+        if (rawFile != null && rawFile.exists() && rawFile.length() > 0L) {
+            return saveFileToGallery(rawFile, exportedClip.durationMs)
+        }
+        if (isGalleryUriAccessible(exportedClip.galleryUri)) {
+            return Uri.parse(exportedClip.galleryUri)
+        }
+        return null
     }
 
     private suspend fun saveFileToGallery(file: File, durationMs: Long): Uri? = withContext(Dispatchers.IO) {
         if (!file.exists() || file.length() <= 0L) return@withContext null
 
-        val nowSec = System.currentTimeMillis() / 1000L
+        val nowMs = System.currentTimeMillis()
+        val nowSec = nowMs / 1000L
+        val fileSize = file.length()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             fun buildValues(displayName: String): ContentValues = ContentValues().apply {
@@ -861,6 +958,8 @@ class VideoMediaProcessor(private val context: Context) {
                 put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/AIClipper")
                 put(MediaStore.Video.Media.DATE_ADDED, nowSec)
                 put(MediaStore.Video.Media.DATE_MODIFIED, nowSec)
+                put(MediaStore.Video.Media.DATE_TAKEN, nowMs)
+                put(MediaStore.Video.Media.SIZE, fileSize)
                 if (durationMs > 0L) {
                     put(MediaStore.Video.Media.DURATION, durationMs)
                 }
@@ -881,12 +980,16 @@ class VideoMediaProcessor(private val context: Context) {
                 outStream.use { out ->
                     FileInputStream(file).use { input ->
                         input.copyTo(out)
+                        out.flush()
                     }
                 }
                 val finishValues = ContentValues().apply {
                     put(MediaStore.Video.Media.IS_PENDING, 0)
+                    put(MediaStore.Video.Media.DATE_MODIFIED, System.currentTimeMillis() / 1000L)
+                    put(MediaStore.Video.Media.SIZE, fileSize)
                 }
                 resolver.update(uri, finishValues, null, null)
+                runCatching { resolver.notifyChange(uri, null) }
                 uri
             } catch (t: Throwable) {
                 runCatching { resolver.delete(uri, null, null) }

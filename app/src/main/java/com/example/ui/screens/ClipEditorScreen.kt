@@ -168,6 +168,7 @@ fun ClipEditorScreen(
     onGenerateSubtitles: () -> Unit,
     onUpdateSubtitleCue: (Int, String) -> Unit,
     onSaveChanges: () -> Unit,
+    onSaveDirectToGallery: (ClipSegment, String) -> Unit = { _, _ -> },
     onOpenExportSettings: () -> Unit,
     onEnqueueForBackgroundExport: () -> Unit = {},
     onAttachLocalVideo: (Long, Uri) -> Unit,
@@ -445,8 +446,9 @@ fun ClipEditorScreen(
                         }
                     }
 
-                    // Bottom primary purple gradient CTA -> Pengaturan Ekspor HD + Queue background export
+                    // Bottom primary purple gradient CTA -> Simpan Langsung ke Galeri HP + Atur Resolusi & Queue
                     item {
+                        val isExportingNow = exportProgress is ExportProgressState.Exporting
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -459,35 +461,93 @@ fun ClipEditorScreen(
                                     .fillMaxWidth()
                                     .height(54.dp)
                                     .clip(RoundedCornerShape(16.dp))
-                                    .clickable {
+                                    .clickable(enabled = !isExportingNow) {
                                         onSaveChanges()
-                                        onOpenExportSettings()
+                                        if (project.hasPlayableStream) {
+                                            onSaveDirectToGallery(segment, project.sourceUri)
+                                        } else {
+                                            localVideoLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                            )
+                                        }
                                     }
                                     .testTag("editor_save_video_button")
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(ActionButtonGradient),
+                                        .background(
+                                            if (isExportingNow) {
+                                                Brush.horizontalGradient(
+                                                    listOf(
+                                                        Color(0xFF4B3D70),
+                                                        Color(0xFF3E355E)
+                                                    )
+                                                )
+                                            } else {
+                                                ActionButtonGradient
+                                            }
+                                        ),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Download,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                        if (isExportingNow) {
+                                            CircularProgressIndicator(
+                                                color = Color.White,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Filled.Download,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                         Text(
-                                            text = stringResource(R.string.editor_save_video_cta),
+                                            text = if (isExportingNow) {
+                                                val pct = (exportProgress as? ExportProgressState.Exporting)?.progressPercent ?: 0
+                                                "Menyimpan ke Galeri HP ($pct%)…"
+                                            } else if (project.hasPlayableStream) {
+                                                stringResource(R.string.editor_save_video_cta)
+                                            } else {
+                                                stringResource(R.string.studio_pick_video)
+                                            },
                                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                             color = Color.White
                                         )
                                     }
                                 }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    onSaveChanges()
+                                    onOpenExportSettings()
+                                },
+                                border = BorderStroke(1.dp, NeonPurple.copy(alpha = 0.7f)),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("editor_open_export_settings_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AspectRatio,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.editor_export_clip),
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                )
                             }
 
                             OutlinedButton(
