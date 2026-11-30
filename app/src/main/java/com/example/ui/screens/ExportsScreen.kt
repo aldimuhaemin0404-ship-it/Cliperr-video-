@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SaveAlt
@@ -66,6 +67,7 @@ import java.io.File
 fun ExportsScreen(
     exportedClips: List<ExportedClip>,
     onSaveToGallery: (ExportedClip) -> Unit,
+    onDownloadExport: (ExportedClip) -> Unit = {},
     onOpenShareSheet: (ExportedClip) -> Unit,
     onDeleteExport: (ExportedClip) -> Unit,
     modifier: Modifier = Modifier
@@ -128,6 +130,7 @@ fun ExportsScreen(
                         clip = clip,
                         onPlay = { previewClip = clip },
                         onSave = { onSaveToGallery(clip) },
+                        onDownload = { onDownloadExport(clip) },
                         onShare = { onOpenShareSheet(clip) },
                         onDelete = { onDeleteExport(clip) }
                     )
@@ -210,6 +213,7 @@ private fun ExportedClipCard(
     clip: ExportedClip,
     onPlay: () -> Unit,
     onSave: () -> Unit,
+    onDownload: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -287,57 +291,80 @@ private fun ExportedClipCard(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onPlay,
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                        .testTag("play_export_button_${clip.id}")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Text(stringResource(R.string.exports_play))
+                    OutlinedButton(
+                        onClick = onPlay,
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("play_export_button_${clip.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Text(stringResource(R.string.exports_play))
+                    }
+                    OutlinedButton(
+                        onClick = onShare,
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("share_export_button_${clip.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Text(stringResource(R.string.exports_share))
+                    }
                 }
-                OutlinedButton(
-                    onClick = onSave,
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier
-                        .weight(1.2f)
-                        .minimumInteractiveComponentSize()
-                        .testTag("save_export_button_${clip.id}")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.SaveAlt,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Text(stringResource(R.string.exports_save_gallery))
-                }
-                OutlinedButton(
-                    onClick = onShare,
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                        .testTag("share_export_button_${clip.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Share,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Text(stringResource(R.string.exports_share))
+                    OutlinedButton(
+                        onClick = onSave,
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("save_export_button_${clip.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SaveAlt,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Text(stringResource(R.string.exports_save_gallery))
+                    }
+                    OutlinedButton(
+                        onClick = onDownload,
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("download_export_button_${clip.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Text("Unduh MP4")
+                    }
                 }
             }
         }

@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
@@ -78,6 +79,7 @@ fun ExportSuccessScreen(
     shareCaption: String?,
     onGetShareUri: (ExportedClip) -> Uri?,
     onSaveToGallery: (ExportedClip) -> Unit = {},
+    onDownloadToPhone: (ExportedClip) -> Unit = {},
     onOpenShareSheet: (ExportedClip) -> Unit,
     onShareFeedback: (String) -> Unit,
     onEditAgain: () -> Unit,
@@ -317,6 +319,15 @@ fun ExportSuccessScreen(
                             label = "Simpan Langsung ke Galeri HP",
                             onClick = { onSaveToGallery(exportedClip) },
                             testTag = "export_success_save_gallery_button"
+                        )
+                    }
+
+                    if (exportedClip != null) {
+                        SecondarySuccessButton(
+                            icon = Icons.Filled.Download,
+                            label = "Unduh ke Folder Downloads",
+                            onClick = { onDownloadToPhone(exportedClip) },
+                            testTag = "export_success_download_button"
                         )
                     }
 

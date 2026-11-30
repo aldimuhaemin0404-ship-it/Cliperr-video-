@@ -1,9 +1,15 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
+import android.util.Base64
 import android.view.ViewGroup
+import android.webkit.JavascriptInterface
+import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -61,6 +67,11 @@ import com.example.ui.theme.CosmicSurfaceElevated
 import com.example.ui.theme.FuturisticCyan
 import com.example.ui.theme.MonoTimecodeStyle
 
+import androidx.compose.runtime.rememberCoroutineScope
+import com.example.media.VideoMediaProcessor
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
 private const val LOCAL_WEB_PORTAL_URL = "file:///android_asset/web/index.html"
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -68,9 +79,12 @@ private const val LOCAL_WEB_PORTAL_URL = "file:///android_asset/web/index.html"
 fun WebPortalScreen(
     onBack: () -> Unit,
     onSwitchToNativeWithUrl: (String?) -> Unit,
+    onDownloadFeedback: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val mediaProcessor = remember(context) { VideoMediaProcessor(context.applicationContext) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var loadProgress by remember { mutableIntStateOf(0) }
     var canGoBackInWeb by remember { mutableStateOf(false) }
@@ -223,7 +237,7 @@ fun WebPortalScreen(
                             databaseEnabled = false
                             cacheMode = WebSettings.LOAD_DEFAULT
                             allowFileAccess = false
-                            allowContentAccess = false
+                            allowContentAccess = true
                             @Suppress("DEPRECATION")
                             allowFileAccessFromFileURLs = false
                             @Suppress("DEPRECATION")
@@ -236,6 +250,103 @@ fun WebPortalScreen(
                             useWideViewPort = true
                             loadWithOverviewMode = true
                             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        }
+                        addJavascriptInterface(
+                            object {
+                                @JavascriptInterface
+                                fun saveBase64Video(base64Payload: String, fileName: String, mimeType: String) {
+                                    val cleanBase64 = base64Payload.substringAfter("base64,", base64Payload)
+                                    val bytes = runCatching {
+                                        Base64.decode(cleanBase64, Base64.DEFAULT)
+                                    }.getOrNull() ?: return
+                                    scope.launch {
+                                        val saved = mediaProcessor.saveWebBlobBytesToDevice(
+                                            bytes = bytes,
+                                            rawFileName = fileName,
+                                            mimeType = mimeType
+                                        )
+                                        onDownloadFeedback(
+                                            if (saved != null) {
+                                                "Video Web Studio diunduh ke Downloads/AIClipper!"
+                                            } else {
+                                                "Unduhan video perlu dicoba ulang."
+                                            }
+                                        )
+                                    }
+                                }
+                            },
+                            "AndroidWebDownloader"
+                        )
+                        setDownloadListener { downloadUrl, _, contentDisposition, mimeType, _ ->
+                            val cleanUrl = downloadUrl?.trim().orEmpty()
+                            if (cleanUrl.startsWith("blob:", ignoreCase = true) ||
+                                cleanUrl.startsWith("data:", ignoreCase = true)
+                            ) {
+                                val guessedName = URLUtil.guessFileName(
+                                    cleanUrl,
+                                    contentDisposition,
+                                    mimeType ?: "video/webm"
+                                )
+                                val js = """
+                                    (function() {
+                                      try {
+                                        fetch(${JSONObject.quote(cleanUrl)})
+                                          .then(function(r) { return r.blob(); })
+                                          .then(function(blob) {
+                                            var reader = new FileReader();
+                                            reader.onloadend = function() {
+                                              if (window.AndroidWebDownloader && typeof reader.result === 'string') {
+                                                window.AndroidWebDownloader.saveBase64Video(
+                                                  reader.result,
+                                                  ${JSONObject.quote(guessedName)},
+                                                  blob.type || ${JSONObject.quote(mimeType ?: "video/webm")}
+                                                );
+                                              }
+                                            };
+                                            reader.readAsDataURL(blob);
+                                          });
+                                      } catch (e) {}
+                                    })();
+                                """.trimIndent()
+                                post { evaluateJavascript(js, null) }
+                            } else {
+                                val safeHttp = UrlSecurityValidator.normalizeAndValidateExternalHttpUrl(cleanUrl)
+                                if (safeHttp != null) {
+                                    val guessedName = URLUtil.guessFileName(
+                                        safeHttp,
+                                        contentDisposition,
+                                        mimeType ?: "video/mp4"
+                                    )
+                                    val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+                                    val queued = if (dm != null) {
+                                        runCatching {
+                                            val req = DownloadManager.Request(Uri.parse(safeHttp)).apply {
+                                                setTitle(guessedName)
+                                                setDescription("Mengunduh video Aldi AI Clipper")
+                                                setMimeType(mimeType ?: "video/mp4")
+                                                setNotificationVisibility(
+                                                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                                                )
+                                                setDestinationInExternalPublicDir(
+                                                    Environment.DIRECTORY_DOWNLOADS,
+                                                    "AIClipper/$guessedName"
+                                                )
+                                            }
+                                            dm.enqueue(req)
+                                            true
+                                        }.getOrDefault(false)
+                                    } else {
+                                        false
+                                    }
+                                    if (queued) {
+                                        onDownloadFeedback("Mengunduh $guessedName ke Downloads/AIClipper…")
+                                    } else {
+                                        runCatching {
+                                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeHttp)))
+                                        }
+                                    }
+                                }
+                            }
                         }
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(

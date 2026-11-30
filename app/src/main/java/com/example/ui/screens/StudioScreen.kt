@@ -166,6 +166,9 @@ fun StudioScreen(
     onBrightnessChanged: (Float) -> Unit,
     onResetFilters: () -> Unit,
     onSuggestTimestamps: () -> Unit,
+    onFindLocalHighlights: () -> Unit = {},
+    onClearLocalHighlights: () -> Unit = {},
+    onSelectLocalHighlight: (Int) -> Unit = {},
     onExportManualClip: () -> Unit,
     onEnqueueManualClip: () -> Unit = {},
     onPlatformSelected: (TargetPlatform) -> Unit,
@@ -459,6 +462,10 @@ fun StudioScreen(
                             brightness = studioState.brightness,
                             suggestedHighlights = studioState.suggestedHighlights,
                             isSuggestingTimestamps = studioState.isSuggestingTimestamps,
+                            localSceneHighlights = studioState.localSceneHighlights,
+                            isFindingLocalHighlights = studioState.isFindingLocalHighlights,
+                            localHighlightStatus = studioState.localHighlightStatus,
+                            selectedLocalHighlightIndex = studioState.selectedLocalHighlightIndex,
                             isExporting = isExporting,
                             selectedPlatform = studioState.selectedPlatform,
                             focusTopic = studioState.focusTopic,
@@ -476,6 +483,9 @@ fun StudioScreen(
                             onBrightnessChanged = onBrightnessChanged,
                             onResetFilters = onResetFilters,
                             onSuggestTimestamps = onSuggestTimestamps,
+                            onFindLocalHighlights = onFindLocalHighlights,
+                            onClearLocalHighlights = onClearLocalHighlights,
+                            onSelectLocalHighlight = onSelectLocalHighlight,
                             onExportManualClip = onExportManualClip,
                             onEnqueueManualClip = onEnqueueManualClip,
                             onPlatformSelected = onPlatformSelected,
@@ -1617,6 +1627,10 @@ private fun SelectedVideoWorkspaceCard(
     brightness: Float,
     suggestedHighlights: List<ClipSegment>,
     isSuggestingTimestamps: Boolean,
+    localSceneHighlights: List<com.example.media.LocalSceneHighlight>,
+    isFindingLocalHighlights: Boolean,
+    localHighlightStatus: String,
+    selectedLocalHighlightIndex: Int?,
     isExporting: Boolean,
     selectedPlatform: TargetPlatform,
     focusTopic: String,
@@ -1632,6 +1646,9 @@ private fun SelectedVideoWorkspaceCard(
     onBrightnessChanged: (Float) -> Unit,
     onResetFilters: () -> Unit,
     onSuggestTimestamps: () -> Unit,
+    onFindLocalHighlights: () -> Unit,
+    onClearLocalHighlights: () -> Unit,
+    onSelectLocalHighlight: (Int) -> Unit,
     onExportManualClip: () -> Unit,
     onEnqueueManualClip: () -> Unit,
     onPlatformSelected: (TargetPlatform) -> Unit,
@@ -1721,6 +1738,131 @@ private fun SelectedVideoWorkspaceCard(
                     onMediaResolved = onMediaResolved,
                     onPickAnotherVideo = onAttachLocalVideo
                 )
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = CosmicSurfaceElevated,
+                    border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("studio_local_autoclip_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "✦ AI Auto Clip — mode lokal beta",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Mencari perubahan adegan visual langsung di HP. Ini analisis dasar, bukan penilaian viral berbasis AI semantik.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onFindLocalHighlights,
+                                enabled = !isFindingLocalHighlights,
+                                border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1.4f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("studio_local_autoclip_find_button")
+                            ) {
+                                if (isFindingLocalHighlights) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = FuturisticCyan
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Menganalisis…",
+                                        color = FuturisticCyan,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Cari momen otomatis",
+                                        color = FuturisticCyan,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onClearLocalHighlights,
+                                enabled = !isFindingLocalHighlights,
+                                border = BorderStroke(1.dp, CosmicOutline),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("studio_local_autoclip_clear_button")
+                            ) {
+                                Text(
+                                    text = "Hapus hasil",
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Text(
+                            text = localHighlightStatus,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FuturisticCyan,
+                            modifier = Modifier.testTag("studio_local_autoclip_status")
+                        )
+                        if (localSceneHighlights.isNotEmpty()) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                localSceneHighlights.forEachIndexed { index, item ->
+                                    val isSelected = selectedLocalHighlightIndex == index
+                                    val startSec = String.format(Locale.US, "%.1f", item.startMs / 1000.0)
+                                    val endSec = String.format(Locale.US, "%.1f", item.endMs / 1000.0)
+                                    OutlinedButton(
+                                        onClick = {
+                                            onSelectLocalHighlight(index)
+                                            triggerNonce += 1L
+                                            seekRequest = item.startMs to triggerNonce
+                                        },
+                                        border = BorderStroke(
+                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                            color = if (isSelected) NeonPurple else CosmicOutline
+                                        ),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = if (isSelected) NeonPurple.copy(alpha = 0.22f) else CosmicSurface
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("studio_local_autoclip_candidate_$index")
+                                    ) {
+                                        Text(
+                                            text = "Klip ${index + 1} • $startSec–$endSec detik",
+                                            style = MonoTimecodeStyle,
+                                            color = if (isSelected) Color.White else FuturisticCyan,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            textAlign = TextAlign.Start
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 ClipTimestampRangeSelector(
                     thumbnails = thumbnails,

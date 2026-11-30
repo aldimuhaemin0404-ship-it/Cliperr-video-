@@ -25,6 +25,7 @@ import com.example.notifications.BatchCompletionNotifier
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.example.domain.model.AiAnalysisResult
 import com.example.domain.model.AspectRatioPreset
 import com.example.domain.model.AudioAnalysisSummary
 import com.example.domain.model.BatchExecutionMode
@@ -46,6 +47,7 @@ import com.example.domain.model.PopularVideoItem
 import com.example.domain.model.SocialSourcePlatform
 import com.example.domain.model.StudioImportSource
 import com.example.domain.model.StudioWorkspaceStateSnapshot
+import com.example.domain.model.SubtitleCue
 import com.example.domain.model.TargetPlatform
 import com.example.domain.model.UndoHistoryUiState
 import com.example.domain.model.VideoFilterPreset
@@ -54,6 +56,7 @@ import com.example.domain.model.VideoTransitionStyle
 import com.example.domain.model.WorkspaceHistoryTarget
 import com.example.domain.model.WorkspaceUndoEntry
 import com.example.media.AudioMoodAnalyzer
+import com.example.media.LocalSceneHighlight
 import com.example.media.MediaPlaybackCache
 import com.example.media.RoyaltyFreeMusicCatalog
 import com.example.media.SocialShareHelper
@@ -95,6 +98,10 @@ data class StudioUiState(
     val brightness: Float = 0f,
     val suggestedHighlights: List<ClipSegment> = emptyList(),
     val isSuggestingTimestamps: Boolean = false,
+    val localSceneHighlights: List<LocalSceneHighlight> = emptyList(),
+    val isFindingLocalHighlights: Boolean = false,
+    val localHighlightStatus: String = "Upload video untuk mulai analisis.",
+    val selectedLocalHighlightIndex: Int? = null,
     val isLoadingVideo: Boolean = false,
     val selectedPlatform: TargetPlatform = TargetPlatform.REELS_TIKTOK,
     val focusTopic: String = "",
@@ -983,6 +990,10 @@ class ClipperViewModel(
                 trimStartMs = 0L,
                 trimEndMs = initialEnd,
                 suggestedHighlights = emptyList(),
+                localSceneHighlights = emptyList(),
+                isFindingLocalHighlights = false,
+                localHighlightStatus = "Video siap. Ketuk Cari momen otomatis untuk analisis adegan lokal.",
+                selectedLocalHighlightIndex = null,
                 isLoadingVideo = false,
                 errorMessage = null
             )
@@ -1050,6 +1061,10 @@ class ClipperViewModel(
                         trimStartMs = 0L,
                         trimEndMs = initialEnd,
                         suggestedHighlights = emptyList(),
+                        localSceneHighlights = emptyList(),
+                        isFindingLocalHighlights = false,
+                        localHighlightStatus = "Video siap. Ketuk Cari momen otomatis untuk analisis adegan lokal.",
+                        selectedLocalHighlightIndex = null,
                         isLoadingVideo = false
                     )
                 }
@@ -1379,16 +1394,26 @@ class ClipperViewModel(
         viewModelScope.launch {
             _studioState.update { it.copy(isSuggestingTimestamps = true, errorMessage = null) }
             try {
-                val aiResult = aiRepository.analyzeVideoForClips(
-                    projectId = 0L,
-                    videoTitle = video.title,
-                    durationMs = video.durationMs,
-                    width = video.width,
-                    height = video.height,
-                    focusTopic = current.focusTopic,
-                    targetPlatform = current.selectedPlatform,
-                    sampleFrames = current.filmstripThumbnails
-                )
+                val aiResult = runCatching {
+                    aiRepository.analyzeVideoForClips(
+                        projectId = 0L,
+                        videoTitle = video.title,
+                        durationMs = video.durationMs,
+                        width = video.width,
+                        height = video.height,
+                        focusTopic = current.focusTopic,
+                        targetPlatform = current.selectedPlatform,
+                        sampleFrames = current.filmstripThumbnails
+                    )
+                }.getOrElse { aiFailure ->
+                    if (aiFailure is CancellationException) throw aiFailure
+                    if (!video.hasPlayableStream) throw aiFailure
+                    analyzeLocalSceneSegmentsFallback(
+                        video = video,
+                        targetPlatform = current.selectedPlatform,
+                        focusTopic = current.focusTopic
+                    )
+                }
                 val topClip = aiResult.detectedClips.maxByOrNull { it.viralScore }
                 val before = captureStudioSnapshot()
                 _studioState.update { state ->
@@ -1406,10 +1431,13 @@ class ClipperViewModel(
                     before = before,
                     after = after
                 )
-                _statusBannerMessage.value = if (aiResult.isPlaceholderMode) {
-                    "Rekomendasi timestamp [Sampel AI] diterapkan ke slider."
-                } else {
-                    "Rekomendasi timestamp Gemini AI diterapkan ke slider."
+                _statusBannerMessage.value = when {
+                    aiResult.noticeMessage.contains("perangkat", ignoreCase = true) ->
+                        "Deteksi momen lokal aktif: rekomendasi timestamp diterapkan ke slider."
+                    aiResult.isPlaceholderMode ->
+                        "Rekomendasi timestamp [Sampel AI] diterapkan ke slider."
+                    else ->
+                        "Rekomendasi timestamp Gemini AI diterapkan ke slider."
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1426,6 +1454,80 @@ class ClipperViewModel(
                 }
             }
         }
+    }
+
+    fun findLocalSceneHighlightsForStudio() {
+        val current = _studioState.value
+        val video = current.selectedVideo
+        if (video == null || !video.hasPlayableStream) {
+            _studioState.update {
+                it.copy(localHighlightStatus = "Pilih video terlebih dahulu.")
+            }
+            return
+        }
+        if (current.isFindingLocalHighlights) return
+
+        viewModelScope.launch {
+            _studioState.update {
+                it.copy(
+                    isFindingLocalHighlights = true,
+                    selectedLocalHighlightIndex = null,
+                    localHighlightStatus = "Menganalisis perubahan visual… jangan tutup halaman."
+                )
+            }
+            try {
+                val result = mediaProcessor.detectLocalSceneHighlights(
+                    uri = Uri.parse(video.uriString),
+                    durationMs = video.durationMs
+                )
+                val statusMsg = if (result.usedCenterFallback) {
+                    "Perubahan adegan kuat tidak ditemukan. Saran klip tengah video disediakan."
+                } else {
+                    "Ditemukan ${result.highlights.size} kandidat perubahan adegan. Pilih klip:"
+                }
+                _studioState.update { state ->
+                    if (state.selectedVideo?.uriString != video.uriString) return@update state
+                    state.copy(
+                        isFindingLocalHighlights = false,
+                        localSceneHighlights = result.highlights,
+                        localHighlightStatus = statusMsg
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Local scene highlight detection could not finish", e)
+                _studioState.update {
+                    it.copy(
+                        isFindingLocalHighlights = false,
+                        localHighlightStatus = "Analisis perubahan visual belum dapat diselesaikan. Coba pilih ulang file video lokal."
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearLocalSceneHighlightsForStudio() {
+        _studioState.update {
+            it.copy(
+                localSceneHighlights = emptyList(),
+                isFindingLocalHighlights = false,
+                selectedLocalHighlightIndex = null,
+                localHighlightStatus = "Hasil analisis dihapus."
+            )
+        }
+    }
+
+    fun selectLocalSceneHighlight(index: Int) {
+        val candidate = _studioState.value.localSceneHighlights.getOrNull(index) ?: return
+        updateStudioTrim(candidate.startMs, candidate.endMs)
+        _studioState.update {
+            it.copy(
+                selectedLocalHighlightIndex = index,
+                localHighlightStatus = "Kandidat ${index + 1} dipilih. Ketuk Ekspor Klip atau Antrekan Klip."
+            )
+        }
+        _statusBannerMessage.value = "Kandidat ${index + 1} (${String.format(java.util.Locale.US, "%.1f", candidate.startMs / 1000f)}–${String.format(java.util.Locale.US, "%.1f", candidate.endMs / 1000f)} detik) diterapkan."
     }
 
     fun exportManualStudioClip(onExported: (ExportedClip) -> Unit = {}) {
@@ -1536,7 +1638,10 @@ class ClipperViewModel(
                         )
                     } catch (renderFailure: Throwable) {
                         if (renderFailure is CancellationException) throw renderFailure
-                        Log.w(TAG, "Manual studio render fallback to raw gallery copy", renderFailure)
+                        val isFullTrimRange = current.trimStartMs <= 500L &&
+                            current.trimEndMs >= (video.durationMs - 1_500L).coerceAtLeast(1_000L)
+                        if (!isFullTrimRange) throw renderFailure
+                        Log.w(TAG, "Manual full-video render fallback to raw gallery copy", renderFailure)
                         mediaProcessor.saveRawSourceDirectlyToGallery(
                             sourceUri = sourceUri,
                             segment = persistedSegment,
@@ -1656,16 +1761,27 @@ class ClipperViewModel(
                 kotlinx.coroutines.delay(350L)
                 _studioState.update { it.copy(analysisProgress = 0.42f, analysisStepIndex = 1) }
 
-                val aiResult = aiRepository.analyzeVideoForClips(
-                    projectId = 0L,
-                    videoTitle = video.title,
-                    durationMs = video.durationMs,
-                    width = video.width,
-                    height = video.height,
-                    focusTopic = current.focusTopic,
-                    targetPlatform = current.selectedPlatform,
-                    sampleFrames = current.filmstripThumbnails
-                )
+                val aiResult = runCatching {
+                    aiRepository.analyzeVideoForClips(
+                        projectId = 0L,
+                        videoTitle = video.title,
+                        durationMs = video.durationMs,
+                        width = video.width,
+                        height = video.height,
+                        focusTopic = current.focusTopic,
+                        targetPlatform = current.selectedPlatform,
+                        sampleFrames = current.filmstripThumbnails
+                    )
+                }.getOrElse { aiFailure ->
+                    if (aiFailure is CancellationException) throw aiFailure
+                    if (!video.hasPlayableStream) throw aiFailure
+                    Log.w(TAG, "Cloud AI unavailable, running on-device scene detector fallback", aiFailure)
+                    analyzeLocalSceneSegmentsFallback(
+                        video = video,
+                        targetPlatform = current.selectedPlatform,
+                        focusTopic = current.focusTopic
+                    )
+                }
 
                 _studioState.update { it.copy(analysisProgress = 0.75f, analysisStepIndex = 2) }
                 kotlinx.coroutines.delay(350L)
@@ -2400,14 +2516,29 @@ class ClipperViewModel(
                     emptyList()
                 }
 
-                val result = aiRepository.generateTimedSubtitles(
-                    clipTitle = seg.title,
-                    startMs = seg.startMs,
-                    endMs = seg.endMs,
-                    focusTopic = proj.focusTopic,
-                    tone = seg.tone,
-                    clipFrames = clipFrames
-                )
+                var usedLocalFallback = false
+                val result = runCatching {
+                    aiRepository.generateTimedSubtitles(
+                        clipTitle = seg.title,
+                        startMs = seg.startMs,
+                        endMs = seg.endMs,
+                        focusTopic = proj.focusTopic,
+                        tone = seg.tone,
+                        clipFrames = clipFrames
+                    )
+                }.getOrElse { aiFailure ->
+                    if (aiFailure is CancellationException) throw aiFailure
+                    usedLocalFallback = true
+                    buildOnDeviceTimedSubtitles(
+                        clipTitle = seg.title,
+                        startMs = seg.startMs,
+                        endMs = seg.endMs,
+                        focusTopic = proj.focusTopic,
+                        tone = seg.tone,
+                        hookLine = seg.hookLine,
+                        captionText = seg.captionText
+                    )
+                }
 
                 var beforeSegment: ClipSegment? = null
                 var updatedSegment: ClipSegment? = null
@@ -2440,10 +2571,13 @@ class ClipperViewModel(
                     projectRepository.updateSegment(it)
                     syncSegmentUpdateToCloud(it)
                 }
-                _statusBannerMessage.value = if (result.isPlaceholderMode) {
-                    "${result.cues.size} baris subtitle [Sampel AI] dibuat & disinkronkan."
-                } else {
-                    "${result.cues.size} baris subtitle Gemini AI dibuat & disinkronkan."
+                _statusBannerMessage.value = when {
+                    usedLocalFallback ->
+                        "${result.cues.size} baris subtitle lokal dibuat & siap diedit di perangkat."
+                    result.isPlaceholderMode ->
+                        "${result.cues.size} baris subtitle [Sampel AI] dibuat & disinkronkan."
+                    else ->
+                        "${result.cues.size} baris subtitle Gemini AI dibuat & disinkronkan."
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -2470,6 +2604,57 @@ class ClipperViewModel(
                 if (idx == index) cue.copy(text = newText) else cue
             }
             seg.copy(subtitleCues = updatedCues)
+        }
+    }
+
+    fun addManualSubtitleCue() {
+        val updated = mutateEditorSegmentWithHistory(
+            label = "Tambah Baris Subtitle",
+            actionCategory = "clip_subtitle_add"
+        ) { _, seg ->
+            val clipDur = seg.durationMs.coerceAtLeast(2_000L)
+            val prevEnd = seg.subtitleCues.lastOrNull()?.endMs ?: 0L
+            val nextStart = prevEnd.coerceIn(0L, (clipDur - 800L).coerceAtLeast(0L))
+            val nextEnd = (nextStart + 2_500L).coerceAtMost(clipDur).coerceAtLeast(
+                (nextStart + 600L).coerceAtMost(clipDur)
+            )
+            val defaultText = if (seg.subtitleCues.isEmpty()) {
+                seg.hookLine.trim().ifBlank { "Teks subtitle baris 1" }
+            } else {
+                "Teks subtitle baris ${seg.subtitleCues.size + 1}"
+            }
+            seg.copy(
+                showSubtitles = true,
+                subtitleCues = seg.subtitleCues + SubtitleCue(
+                    startMs = nextStart,
+                    endMs = nextEnd,
+                    text = defaultText
+                )
+            )
+        }
+        updated?.let { seg ->
+            viewModelScope.launch {
+                projectRepository.updateSegment(seg)
+                syncSegmentUpdateToCloud(seg)
+            }
+            _statusBannerMessage.value = "Baris subtitle baru ditambahkan (${seg.subtitleCues.size} baris)."
+        }
+    }
+
+    fun removeSubtitleCue(index: Int) {
+        val updated = mutateEditorSegmentWithHistory(
+            label = "Hapus Baris Subtitle",
+            actionCategory = "clip_subtitle_remove_$index"
+        ) { _, seg ->
+            if (index !in seg.subtitleCues.indices) return@mutateEditorSegmentWithHistory seg
+            val nextCues = seg.subtitleCues.filterIndexed { i, _ -> i != index }
+            seg.copy(subtitleCues = nextCues)
+        }
+        updated?.let { seg ->
+            viewModelScope.launch {
+                projectRepository.updateSegment(seg)
+                syncSegmentUpdateToCloud(seg)
+            }
         }
     }
 
@@ -2523,11 +2708,37 @@ class ClipperViewModel(
                     ?: sourceUriString
                     ?: throw IllegalStateException("Sumber video proyek tidak ditemukan.")
 
-                projectRepository.updateSegment(segment)
+                val effectiveSegment = if (segment.showSubtitles && segment.subtitleCues.isEmpty()) {
+                    val generatedCues = runCatching {
+                        aiRepository.generateTimedSubtitles(
+                            clipTitle = segment.title,
+                            startMs = segment.startMs,
+                            endMs = segment.endMs,
+                            focusTopic = project?.focusTopic.orEmpty(),
+                            tone = segment.tone,
+                            clipFrames = emptyList()
+                        ).cues
+                    }.getOrElse {
+                        buildOnDeviceTimedSubtitles(
+                            clipTitle = segment.title,
+                            startMs = segment.startMs,
+                            endMs = segment.endMs,
+                            focusTopic = project?.focusTopic.orEmpty(),
+                            tone = segment.tone,
+                            hookLine = segment.hookLine,
+                            captionText = segment.captionText
+                        ).cues
+                    }
+                    segment.copy(subtitleCues = generatedCues)
+                } else {
+                    segment
+                }
+
+                projectRepository.updateSegment(effectiveSegment)
 
                 _exportProgress.value = ExportProgressState.Exporting(
-                    segmentId = segment.id,
-                    clipTitle = segment.title,
+                    segmentId = effectiveSegment.id,
+                    clipTitle = effectiveSegment.title,
                     progressPercent = 0
                 )
 
@@ -2535,11 +2746,11 @@ class ClipperViewModel(
                 val exported = try {
                     mediaProcessor.exportTrimmedClip(
                         sourceUri = parsedUri,
-                        segment = segment,
+                        segment = effectiveSegment,
                         onProgress = { pct ->
                             _exportProgress.value = ExportProgressState.Exporting(
-                                segmentId = segment.id,
-                                clipTitle = segment.title,
+                                segmentId = effectiveSegment.id,
+                                clipTitle = effectiveSegment.title,
                                 progressPercent = pct
                             )
                         },
@@ -2549,14 +2760,19 @@ class ClipperViewModel(
                     )
                 } catch (renderFailure: Throwable) {
                     if (renderFailure is CancellationException) throw renderFailure
-                    Log.w(TAG, "exportSegment fallback to direct raw gallery copy", renderFailure)
+                    val totalDur = project?.durationMs ?: 0L
+                    val coversFullVideo = totalDur > 0L &&
+                        effectiveSegment.startMs <= 500L &&
+                        effectiveSegment.endMs >= (totalDur - 1_500L).coerceAtLeast(1_000L)
+                    if (!coversFullVideo) throw renderFailure
+                    Log.w(TAG, "exportSegment full-video fallback to direct raw gallery copy", renderFailure)
                     mediaProcessor.saveRawSourceDirectlyToGallery(
                         sourceUri = parsedUri,
-                        segment = segment,
+                        segment = effectiveSegment,
                         onProgress = { pct ->
                             _exportProgress.value = ExportProgressState.Exporting(
-                                segmentId = segment.id,
-                                clipTitle = segment.title,
+                                segmentId = effectiveSegment.id,
+                                clipTitle = effectiveSegment.title,
                                 progressPercent = pct
                             )
                         }
@@ -2722,6 +2938,46 @@ class ClipperViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to save to gallery", e)
                 _statusBannerMessage.value = "Penyimpanan ke galeri perlu dicoba ulang."
+            }
+        }
+    }
+
+    fun downloadExportToPhone(exportedClip: ExportedClip) {
+        viewModelScope.launch {
+            try {
+                val downloadUri = mediaProcessor.saveClipToDownloads(exportedClip)
+                val galleryUri = if (exportedClip.galleryUri.isNullOrBlank()) {
+                    mediaProcessor.saveClipToGallery(exportedClip)
+                } else {
+                    null
+                }
+                if (galleryUri != null) {
+                    val updatedClip = exportedClip.copy(galleryUri = galleryUri.toString())
+                    projectRepository.saveExportedClip(updatedClip)
+                    val parentProj = projectRepository.getProject(updatedClip.projectId)
+                    firestoreRepository?.upsertExportedClip(updatedClip, parentProj)
+                }
+                if (downloadUri != null) {
+                    _statusBannerMessage.value = "Video berhasil diunduh ke folder Downloads/AIClipper!"
+                } else {
+                    _statusBannerMessage.value = "File video klip belum ditemukan di penyimpanan perangkat."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to download clip to Downloads", e)
+                _statusBannerMessage.value = "Unduhan ke folder Downloads perlu dicoba ulang."
+            }
+        }
+    }
+
+    fun saveExportToCustomUri(exportedClip: ExportedClip, destinationUri: Uri) {
+        viewModelScope.launch {
+            val ok = mediaProcessor.copyClipToUri(exportedClip, destinationUri)
+            _statusBannerMessage.value = if (ok) {
+                "Video berhasil disimpan ke lokasi pilihan Anda!"
+            } else {
+                "Simpan ke lokasi pilihan perlu dicoba ulang."
             }
         }
     }
@@ -3195,16 +3451,26 @@ class ClipperViewModel(
                 return false
             }
 
-            val finalAiResult = aiResult ?: aiRepository.analyzeVideoForClips(
-                projectId = 0L,
-                videoTitle = videoMeta.title,
-                durationMs = videoMeta.durationMs,
-                width = videoMeta.width,
-                height = videoMeta.height,
-                focusTopic = "",
-                targetPlatform = initialItem.targetPlatform,
-                sampleFrames = thumbnails
-            )
+            val finalAiResult = aiResult ?: runCatching {
+                aiRepository.analyzeVideoForClips(
+                    projectId = 0L,
+                    videoTitle = videoMeta.title,
+                    durationMs = videoMeta.durationMs,
+                    width = videoMeta.width,
+                    height = videoMeta.height,
+                    focusTopic = "",
+                    targetPlatform = initialItem.targetPlatform,
+                    sampleFrames = thumbnails
+                )
+            }.getOrElse { aiFailure ->
+                if (aiFailure is CancellationException) throw aiFailure
+                if (!videoMeta.hasPlayableStream) throw aiFailure
+                analyzeLocalSceneSegmentsFallback(
+                    video = videoMeta,
+                    targetPlatform = initialItem.targetPlatform,
+                    focusTopic = ""
+                )
+            }
 
             updateAndSyncItem {
                 it.copy(
@@ -3718,15 +3984,30 @@ class ClipperViewModel(
                 )
             }
 
+            val renderSegment = if (job.segmentSnapshot.showSubtitles && job.segmentSnapshot.subtitleCues.isEmpty()) {
+                val cues = buildOnDeviceTimedSubtitles(
+                    clipTitle = job.segmentSnapshot.title,
+                    startMs = job.segmentSnapshot.startMs,
+                    endMs = job.segmentSnapshot.endMs,
+                    focusTopic = "",
+                    tone = job.segmentSnapshot.tone,
+                    hookLine = job.segmentSnapshot.hookLine,
+                    captionText = job.segmentSnapshot.captionText
+                ).cues
+                job.segmentSnapshot.copy(subtitleCues = cues)
+            } else {
+                job.segmentSnapshot
+            }
+
             val exported = mediaProcessor.exportTrimmedClip(
                 sourceUri = Uri.parse(job.sourceUriString),
-                segment = job.segmentSnapshot,
+                segment = renderSegment,
                 onProgress = { pct ->
                     updateJob {
                         if (it.status == ExportJobStatus.CANCELLED) it
                         else it.copy(
                             progressPercent = pct.coerceIn(0, 99),
-                            stageDetail = "Merender ${job.segmentSnapshot.aspectRatio.label} • ${job.segmentSnapshot.exportQuality.label} ($pct%)…"
+                            stageDetail = "Merender ${renderSegment.aspectRatio.label} • ${renderSegment.exportQuality.label} ($pct%)…"
                         )
                     }
                 },
@@ -3846,5 +4127,104 @@ class ClipperViewModel(
 
     fun clearStatusBanner() {
         _statusBannerMessage.value = null
+    }
+
+    private suspend fun analyzeLocalSceneSegmentsFallback(
+        video: VideoMetadata,
+        targetPlatform: TargetPlatform,
+        focusTopic: String
+    ): AiAnalysisResult {
+        val localDetection = mediaProcessor.detectLocalSceneHighlights(
+            uri = Uri.parse(video.uriString),
+            durationMs = video.durationMs
+        )
+        val cleanTopic = focusTopic.trim().ifEmpty { video.title }
+        val segments = localDetection.highlights.mapIndexed { idx, h ->
+            val scoreBoost = (h.score * 25f).toInt().coerceIn(0, 14)
+            ClipSegment(
+                projectId = 0L,
+                title = "Sorotan Adegan #${idx + 1} (${cleanTopic.take(18)})",
+                hookLine = "Momen perubahan adegan kuat • ${cleanTopic.take(28)}",
+                viralScore = (82 + scoreBoost).coerceIn(78, 97),
+                rationale = if (localDetection.usedCenterFallback) {
+                    "Dipilih otomatis di perangkat dari bagian inti video (mode lokal)."
+                } else {
+                    "Terdeteksi otomatis di perangkat dari lonjakan perubahan visual adegan."
+                },
+                captionText = "Sorotan otomatis #${idx + 1} dari ${video.title} untuk ${targetPlatform.displayName}.",
+                hashtags = "#AldiAIClipper #AutoClipLokal #Shorts",
+                startMs = h.startMs,
+                endMs = h.endMs,
+                aspectRatio = targetPlatform.defaultRatio,
+                tone = CaptionTone.ENERGETIC,
+                showSubtitles = true,
+                isPlaceholderAi = true
+            )
+        }
+        return AiAnalysisResult(
+            isPlaceholderMode = true,
+            noticeMessage = "Pemrosesan langsung di perangkat: ditemukan ${segments.size} kandidat momen adegan.",
+            detectedClips = segments
+        )
+    }
+
+    private fun buildOnDeviceTimedSubtitles(
+        clipTitle: String,
+        startMs: Long,
+        endMs: Long,
+        focusTopic: String,
+        tone: CaptionTone,
+        hookLine: String,
+        captionText: String
+    ): com.example.domain.model.AiSubtitleResult {
+        val clipDurationMs = (endMs - startMs).coerceAtLeast(2_000L)
+        val topicHint = focusTopic.trim().ifEmpty { clipTitle.take(28).ifBlank { "momen ini" } }
+        val customLines = buildList {
+            if (hookLine.isNotBlank()) add(hookLine.trim().take(72))
+            captionText.split('.', '!', '?', '\n')
+                .map { it.trim() }
+                .filter { it.length >= 6 }
+                .forEach { add(it.take(72)) }
+        }.distinct()
+
+        val lines = if (customLines.size >= 2) {
+            customLines.take(4)
+        } else {
+            when (tone) {
+                CaptionTone.ENERGETIC -> listOf(
+                    hookLine.trim().ifBlank { "Jangan lewatkan momen seru $topicHint!" },
+                    "Perhatikan perubahan utama di bagian ini.",
+                    "Simpan dan bagikan klip terbaikmu!"
+                )
+                CaptionTone.PROFESSIONAL -> listOf(
+                    hookLine.trim().ifBlank { "Ringkasan penting seputar $topicHint." },
+                    "Poin inti yang langsung bisa diterapkan.",
+                    "Simpan klip ini sebagai referensi cepat."
+                )
+                CaptionTone.HUMOROUS -> listOf(
+                    hookLine.trim().ifBlank { "Bagian paling relate soal $topicHint!" },
+                    "Lihat detail ekspresi di momen ini.",
+                    "Tag teman kamu yang relate juga!"
+                )
+                CaptionTone.EDUCATIONAL -> listOf(
+                    hookLine.trim().ifBlank { "Poin utama tentang $topicHint." },
+                    "Langkah singkat yang mudah langsung dipraktikkan.",
+                    "Simpan untuk catatan belajar cepat."
+                )
+            }
+        }
+
+        val count = lines.size.coerceAtLeast(1)
+        val stepMs = (clipDurationMs / count).coerceAtLeast(800L)
+        val cues = lines.mapIndexed { idx, line ->
+            val cStart = idx * stepMs
+            val cEnd = if (idx == count - 1) clipDurationMs else ((idx + 1) * stepMs - 80L).coerceAtLeast(cStart + 600L)
+            SubtitleCue(startMs = cStart, endMs = cEnd.coerceAtMost(clipDurationMs), text = line)
+        }
+        return com.example.domain.model.AiSubtitleResult(
+            isPlaceholderMode = true,
+            cues = cues,
+            summaryCaption = "${cues.size} baris subtitle lokal dibuat di perangkat."
+        )
     }
 }

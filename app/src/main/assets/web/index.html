@@ -983,9 +983,19 @@
             </div>
           </div>
 
+          <div class="card-elevated" style="display:flex; flex-direction:column; gap:8px;">
+            <strong style="font-size:0.88rem;">✦ AI Auto Clip — mode lokal beta</strong>
+            <div style="font-size:0.78rem; color:var(--muted);">Mencari perubahan adegan visual langsung di HP. Ini analisis dasar, bukan penilaian viral berbasis AI semantik.</div>
+            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+              <button id="autoFindBtn" class="btn btn-outline-cyan btn-pill" style="flex:1;" onclick="findHighlights()">Cari momen otomatis</button>
+              <button class="btn btn-outline btn-pill" onclick="clearHighlights()">Hapus hasil</button>
+            </div>
+            <div id="highlightResults" style="font-size:0.8rem; color:var(--cyan);">Upload video untuk mulai analisis.</div>
+          </div>
+
           <div>
             <div style="display:flex; justify-content:space-between; font-size:0.82rem; margin-bottom:4px;">
-              <span>Potong Manual: <strong id="homeTrimText" style="color:var(--cyan);">00:00 – 00:15</strong></span>
+              <span>Atur bagian klip (Potong Manual): <strong id="homeTrimText" style="color:var(--cyan);">00:00 – 00:15</strong></span>
               <button class="chip" style="min-height:28px; padding:2px 8px;" onclick="previewHomeTrim()">▶ Putar Klip</button>
             </div>
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
@@ -1759,6 +1769,9 @@
       startSlider.value = appState.homeTrimStart;
       endSlider.value = appState.homeTrimEnd;
       onHomeTrimInput(false);
+      clearHighlights(false);
+      const hr = document.getElementById('highlightResults');
+      if (hr) hr.textContent = 'Video siap. Ketuk Cari momen otomatis untuk analisis lokal.';
       showToast(`Video "${meta.title}" siap dipotong & dianalisis!`);
     }
 
@@ -1833,6 +1846,120 @@
       if (l.includes('tiktok.com')) return 'TikTok';
       if (l.includes('instagram.com')) return 'Instagram';
       return 'URL Video';
+    }
+
+    let detectedHighlights = [];
+    function clearHighlights(updateStatus = true) {
+      detectedHighlights = [];
+      const out = document.getElementById('highlightResults');
+      if (out && updateStatus) out.textContent = 'Hasil analisis dihapus.';
+    }
+
+    async function findHighlights() {
+      const v = document.getElementById('homeVideo');
+      const btn = document.getElementById('autoFindBtn');
+      const out = document.getElementById('highlightResults');
+      if (!v || !out || !btn) return;
+      if (!v.src || !Number.isFinite(v.duration) || v.duration <= 0) {
+        out.textContent = 'Pilih video terlebih dahulu.';
+        return;
+      }
+      btn.disabled = true;
+      out.textContent = 'Menganalisis perubahan visual… jangan tutup halaman.';
+      const oldTime = v.currentTime || 0;
+      const wasPlaying = !v.paused;
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      canvas.width = 96;
+      canvas.height = 54;
+      const samples = [];
+      const step = Math.max(1, Math.min(3, v.duration / 90));
+      let previous = null;
+      const seekTo = t => new Promise(resolve => {
+        const done = () => {
+          v.removeEventListener('seeked', done);
+          resolve();
+        };
+        v.addEventListener('seeked', done, { once: true });
+        v.currentTime = Math.min(t, Math.max(0, v.duration - 0.05));
+        setTimeout(() => {
+          v.removeEventListener('seeked', done);
+          resolve();
+        }, 1300);
+      });
+      try {
+        v.pause();
+        for (let t = 0; t < v.duration; t += step) {
+          await seekTo(t);
+          try {
+            ctx.drawImage(v, 0, 0, 96, 54);
+          } catch (e) {
+            continue;
+          }
+          const data = ctx.getImageData(0, 0, 96, 54).data;
+          let score = 0;
+          if (previous) {
+            for (let i = 0; i < data.length; i += 16) {
+              score += Math.abs(data[i] - previous[i]) +
+                Math.abs(data[i + 1] - previous[i + 1]) +
+                Math.abs(data[i + 2] - previous[i + 2]);
+            }
+            score /= ((data.length / 16) * 3 * 255);
+          }
+          samples.push({ t, score });
+          previous = new Uint8ClampedArray(data);
+        }
+        const peaks = samples
+          .filter((s, i) => i > 0 && i < samples.length - 1 && s.score > 0.16 && s.score >= samples[i - 1].score && s.score >= samples[i + 1].score)
+          .sort((a, b) => b.score - a.score);
+        const picks = [];
+        for (const p of peaks) {
+          if (picks.every(x => Math.abs(x.t - p.t) > Math.max(5, step * 3))) picks.push(p);
+          if (picks.length >= 5) break;
+        }
+        detectedHighlights = picks
+          .sort((a, b) => a.t - b.t)
+          .map(p => ({
+            start: Math.max(0, p.t - 4),
+            end: Math.min(v.duration, p.t + 6),
+            score: p.score
+          }));
+        if (!detectedHighlights.length) {
+          const mid = Math.max(0, v.duration / 2 - 5);
+          detectedHighlights = [{ start: mid, end: Math.min(v.duration, mid + 10), score: 0 }];
+          out.textContent = 'Perubahan adegan kuat tidak ditemukan. Saran klip tengah video disediakan.';
+        } else {
+          out.textContent = 'Ditemukan ' + detectedHighlights.length + ' kandidat perubahan adegan. Pilih klip:';
+        }
+        const list = document.createElement('div');
+        list.style.display = 'grid';
+        list.style.gap = '7px';
+        list.style.marginTop = '8px';
+        detectedHighlights.forEach((p, i) => {
+          const b = document.createElement('button');
+          b.className = 'btn btn-outline';
+          b.style.minHeight = '40px';
+          b.style.justifyContent = 'flex-start';
+          b.textContent = 'Klip ' + (i + 1) + ' • ' + p.start.toFixed(1) + '–' + p.end.toFixed(1) + ' detik';
+          b.onclick = () => {
+            document.getElementById('homeTrimStart').value = p.start.toFixed(1);
+            document.getElementById('homeTrimEnd').value = p.end.toFixed(1);
+            onHomeTrimInput(true);
+            v.currentTime = p.start;
+            if (out.firstChild) {
+              out.firstChild.textContent = 'Kandidat ' + (i + 1) + ' dipilih. Tekan Ekspor Manual atau Antrekan Klip.';
+            }
+          };
+          list.appendChild(b);
+        });
+        out.appendChild(list);
+      } catch (e) {
+        out.textContent = 'Analisis visual belum dapat diselesaikan: ' + (e?.message || 'frame terkunci');
+      } finally {
+        await seekTo(oldTime);
+        if (wasPlaying) v.play().catch(() => {});
+        btn.disabled = false;
+      }
     }
 
     function onHomeTrimInput(recordHistory = true) {

@@ -55,7 +55,20 @@ import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
+
+data class LocalSceneHighlight(
+    val startMs: Long,
+    val endMs: Long,
+    val score: Float
+)
+
+data class LocalSceneDetectionResult(
+    val highlights: List<LocalSceneHighlight>,
+    val usedCenterFallback: Boolean
+)
 
 class VideoMediaProcessor(private val context: Context) {
 
@@ -571,6 +584,124 @@ class VideoMediaProcessor(private val context: Context) {
             runCatching { retriever.release() }
         }
         bitmaps
+    }
+
+    suspend fun detectLocalSceneHighlights(
+        uri: Uri,
+        durationMs: Long
+    ): LocalSceneDetectionResult = withContext(Dispatchers.IO) {
+        val safeDurationMs = durationMs.coerceAtLeast(1_000L)
+        val durationSec = safeDurationMs / 1000.0
+        val stepSec = max(1.0, min(3.0, durationSec / 90.0))
+        val stepMs = (stepSec * 1000.0).toLong().coerceAtLeast(500L)
+
+        data class SamplePoint(val timeMs: Long, val score: Float)
+        val samples = mutableListOf<SamplePoint>()
+        var previousPixels: IntArray? = null
+
+        val retriever = MediaMetadataRetriever()
+        try {
+            setRetrieverSource(retriever, uri)
+            val totalWidth = 96
+            val totalHeight = 54
+            var tMs = 0L
+            while (tMs < safeDurationMs) {
+                val sampleTimeUs = min(tMs, (safeDurationMs - 50L).coerceAtLeast(0L)) * 1000L
+                val rawFrame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    retriever.getScaledFrameAtTime(
+                        sampleTimeUs,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        totalWidth,
+                        totalHeight
+                    )
+                } else {
+                    retriever.getFrameAtTime(sampleTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }
+                if (rawFrame != null) {
+                    val scaled = if (rawFrame.width == totalWidth && rawFrame.height == totalHeight) {
+                        rawFrame
+                    } else {
+                        Bitmap.createScaledBitmap(rawFrame, totalWidth, totalHeight, false).also {
+                            if (it !== rawFrame) rawFrame.recycle()
+                        }
+                    }
+                    val pixels = IntArray(totalWidth * totalHeight)
+                    scaled.getPixels(pixels, 0, totalWidth, 0, 0, totalWidth, totalHeight)
+                    scaled.recycle()
+
+                    val prev = previousPixels
+                    val diffScore = if (prev != null) {
+                        var sum = 0L
+                        var count = 0
+                        var idx = 0
+                        while (idx < pixels.size) {
+                            val c1 = pixels[idx]
+                            val c2 = prev[idx]
+                            val dr = abs(((c1 shr 16) and 0xFF) - ((c2 shr 16) and 0xFF))
+                            val dg = abs(((c1 shr 8) and 0xFF) - ((c2 shr 8) and 0xFF))
+                            val db = abs((c1 and 0xFF) - (c2 and 0xFF))
+                            sum += (dr + dg + db)
+                            count++
+                            idx += 4
+                        }
+                        if (count > 0) sum.toFloat() / (count * 3f * 255f) else 0f
+                    } else {
+                        0f
+                    }
+                    samples += SamplePoint(tMs, diffScore)
+                    previousPixels = pixels
+                }
+                tMs += stepMs
+            }
+        } catch (t: Throwable) {
+            Log.w("VideoMediaProcessor", "Local scene highlight sampling fallback triggered for $uri", t)
+        } finally {
+            runCatching { retriever.release() }
+        }
+
+        val peaks = samples.mapIndexedNotNull { index, s ->
+            if (index > 0 &&
+                index < samples.lastIndex &&
+                s.score > 0.16f &&
+                s.score >= samples[index - 1].score &&
+                s.score >= samples[index + 1].score
+            ) {
+                s
+            } else {
+                null
+            }
+        }.sortedByDescending { it.score }
+
+        val minSeparationMs = max(5_000L, stepMs * 3L)
+        val picks = mutableListOf<SamplePoint>()
+        for (p in peaks) {
+            if (picks.all { abs(it.timeMs - p.timeMs) > minSeparationMs }) {
+                picks += p
+            }
+            if (picks.size >= 5) break
+        }
+
+        val detected = picks.sortedBy { it.timeMs }.map { p ->
+            val start = (p.timeMs - 4_000L).coerceAtLeast(0L)
+            val end = (p.timeMs + 6_000L).coerceAtMost(safeDurationMs)
+            LocalSceneHighlight(
+                startMs = start,
+                endMs = end.coerceAtLeast((start + 1_000L).coerceAtMost(safeDurationMs)),
+                score = p.score
+            )
+        }
+
+        if (detected.isNotEmpty()) {
+            LocalSceneDetectionResult(highlights = detected, usedCenterFallback = false)
+        } else {
+            val midStart = (safeDurationMs / 2L - 5_000L).coerceAtLeast(0L)
+            val midEnd = (midStart + 10_000L).coerceAtMost(safeDurationMs)
+                .coerceAtLeast((midStart + 1_000L).coerceAtMost(safeDurationMs))
+            LocalSceneDetectionResult(
+                highlights = listOf(LocalSceneHighlight(startMs = midStart, endMs = midEnd, score = 0f)),
+                usedCenterFallback = true
+            )
+        }
     }
 
     private fun setRetrieverSource(retriever: MediaMetadataRetriever, uri: Uri) {
@@ -1216,6 +1347,151 @@ class VideoMediaProcessor(private val context: Context) {
             )
             Uri.fromFile(dest)
         }
+    }
+
+    suspend fun saveClipToDownloads(exportedClip: ExportedClip): Uri? = withContext(Dispatchers.IO) {
+        val file = resolveOwnedExportFile(exportedClip.filePath)
+            ?: exportedClip.filePath.takeIf { it.isNotBlank() }?.let { File(it) }
+        val safeBase = exportedClip.title
+            .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+            .take(32)
+            .ifBlank { "Aldi_AI_Clip" }
+        val displayName = "${safeBase}_${System.currentTimeMillis() % 100_000}.mp4"
+
+        if (file != null && file.exists() && file.length() > 0L) {
+            return@withContext saveStreamToDownloads(
+                displayName = displayName,
+                mimeType = "video/mp4",
+                sizeBytes = file.length()
+            ) { out ->
+                FileInputStream(file).use { input ->
+                    input.copyTo(out)
+                }
+            }
+        }
+        val galleryUri = exportedClip.galleryUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+            ?: return@withContext null
+        return@withContext saveStreamToDownloads(
+            displayName = displayName,
+            mimeType = "video/mp4",
+            sizeBytes = exportedClip.fileSizeBytes.takeIf { it > 0L }
+        ) { out ->
+            context.contentResolver.openInputStream(galleryUri)?.use { input ->
+                input.copyTo(out)
+            } ?: throw IllegalStateException("Sumber video belum dapat diakses.")
+        }
+    }
+
+    suspend fun copyClipToUri(exportedClip: ExportedClip, destinationUri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val file = resolveOwnedExportFile(exportedClip.filePath)
+            ?: exportedClip.filePath.takeIf { it.isNotBlank() }?.let { File(it) }
+        runCatching {
+            val out = context.contentResolver.openOutputStream(destinationUri) ?: return@runCatching false
+            out.use { dest ->
+                if (file != null && file.exists() && file.length() > 0L) {
+                    FileInputStream(file).use { input ->
+                        input.copyTo(dest)
+                    }
+                } else {
+                    val galleryUri = exportedClip.galleryUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                        ?: return@runCatching false
+                    context.contentResolver.openInputStream(galleryUri)?.use { input ->
+                        input.copyTo(dest)
+                    } ?: return@runCatching false
+                }
+                dest.flush()
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun saveWebBlobBytesToDevice(
+        bytes: ByteArray,
+        rawFileName: String,
+        mimeType: String
+    ): Uri? = withContext(Dispatchers.IO) {
+        if (bytes.isEmpty()) return@withContext null
+        val cleanMime = mimeType.substringBefore(';').trim().ifBlank { "video/webm" }
+        val defaultExt = if (cleanMime.contains("mp4")) ".mp4" else ".webm"
+        val cleanName = rawFileName
+            .replace(Regex("[^a-zA-Z0-9._\\-]"), "_")
+            .take(48)
+            .ifBlank { "aldi_ai_clip_${System.currentTimeMillis()}$defaultExt" }
+        val finalName = if (cleanName.contains('.')) cleanName else "$cleanName$defaultExt"
+
+        saveStreamToDownloads(
+            displayName = finalName,
+            mimeType = cleanMime,
+            sizeBytes = bytes.size.toLong()
+        ) { out ->
+            out.write(bytes)
+        }
+    }
+
+    private fun saveStreamToDownloads(
+        displayName: String,
+        mimeType: String,
+        sizeBytes: Long?,
+        writer: (java.io.OutputStream) -> Unit
+    ): Uri? {
+        val nowSec = System.currentTimeMillis() / 1000L
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val mediaStoreUri = runCatching {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+                    put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/AIClipper")
+                    put(MediaStore.Downloads.DATE_ADDED, nowSec)
+                    put(MediaStore.Downloads.DATE_MODIFIED, nowSec)
+                    if (sizeBytes != null && sizeBytes > 0L) {
+                        put(MediaStore.Downloads.SIZE, sizeBytes)
+                    }
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return@runCatching null
+                try {
+                    val out = resolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("Folder Downloads sedang tidak tersedia.")
+                    out.use { stream ->
+                        writer(stream)
+                        stream.flush()
+                    }
+                    val finishValues = ContentValues().apply {
+                        put(MediaStore.Downloads.IS_PENDING, 0)
+                        put(MediaStore.Downloads.DATE_MODIFIED, System.currentTimeMillis() / 1000L)
+                    }
+                    resolver.update(uri, finishValues, null, null)
+                    runCatching { resolver.notifyChange(uri, null) }
+                    uri
+                } catch (t: Throwable) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw t
+                }
+            }.getOrNull()
+            if (mediaStoreUri != null) {
+                return mediaStoreUri
+            }
+        }
+
+        val downloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?: File(context.filesDir, "downloads")
+        if (!downloadsDir.exists()) downloadsDir.mkdirs()
+        val dest = File(downloadsDir, displayName)
+        return runCatching {
+            FileOutputStream(dest).use { stream ->
+                writer(stream)
+                stream.flush()
+            }
+            android.media.MediaScannerConnection.scanFile(
+                context,
+                arrayOf(dest.absolutePath),
+                arrayOf(mimeType),
+                null
+            )
+            Uri.fromFile(dest)
+        }.getOrNull()
     }
 
     fun getShareableUri(exportedClip: ExportedClip): Uri? {

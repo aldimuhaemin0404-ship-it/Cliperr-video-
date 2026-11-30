@@ -30,12 +30,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddLink
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
@@ -168,6 +170,8 @@ fun ClipEditorScreen(
     onRegenerateCaption: (CaptionTone) -> Unit,
     onGenerateSubtitles: () -> Unit,
     onUpdateSubtitleCue: (Int, String) -> Unit,
+    onAddSubtitleCue: () -> Unit = {},
+    onRemoveSubtitleCue: (Int) -> Unit = {},
     onSaveChanges: () -> Unit,
     onSaveDirectToGallery: (ClipSegment, String) -> Unit = { _, _ -> },
     onOpenExportSettings: () -> Unit,
@@ -476,7 +480,9 @@ fun ClipEditorScreen(
                                     onUpdateCaption = onUpdateCaption,
                                     onRegenerateCaption = onRegenerateCaption,
                                     onGenerateSubtitles = onGenerateSubtitles,
-                                    onUpdateSubtitleCue = onUpdateSubtitleCue
+                                    onUpdateSubtitleCue = onUpdateSubtitleCue,
+                                    onAddSubtitleCue = onAddSubtitleCue,
+                                    onRemoveSubtitleCue = onRemoveSubtitleCue
                                 )
                             }
                         }
@@ -1294,7 +1300,9 @@ private fun EditorHookSubtitleCard(
     onUpdateCaption: (String) -> Unit,
     onRegenerateCaption: (CaptionTone) -> Unit,
     onGenerateSubtitles: () -> Unit,
-    onUpdateSubtitleCue: (Int, String) -> Unit
+    onUpdateSubtitleCue: (Int, String) -> Unit,
+    onAddSubtitleCue: () -> Unit = {},
+    onRemoveSubtitleCue: (Int) -> Unit = {}
 ) {
     Card(
         shape = RoundedCornerShape(18.dp),
@@ -1524,6 +1532,25 @@ private fun EditorHookSubtitleCard(
                 )
             }
 
+            OutlinedButton(
+                onClick = onAddSubtitleCue,
+                border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.65f)),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("add_manual_subtitle_cue_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = null,
+                    tint = FuturisticCyan,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.size(8.dp))
+                Text("Tambah Baris Subtitle Manual", color = FuturisticCyan)
+            }
+
             if (segment.subtitleCues.isNotEmpty()) {
                 Text(
                     text = stringResource(R.string.editor_subtitles_list_title),
@@ -1541,16 +1568,34 @@ private fun EditorHookSubtitleCard(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = CosmicSurfaceElevated
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "${formatTimecode(cue.startMs)} – ${formatTimecode(cue.endMs)}",
-                                    style = MonoTimecodeStyle,
-                                    color = FuturisticCyan,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = CosmicSurfaceElevated
+                                ) {
+                                    Text(
+                                        text = "${formatTimecode(cue.startMs)} – ${formatTimecode(cue.endMs)}",
+                                        style = MonoTimecodeStyle,
+                                        color = FuturisticCyan,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRemoveSubtitleCue(index) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("remove_subtitle_cue_$index")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = "Hapus baris subtitle",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             OutlinedTextField(
                                 value = cue.text,

@@ -567,6 +567,9 @@ private fun AuthenticatedAiClipperContent(
                                     onBrightnessChanged = viewModel::updateStudioBrightness,
                                     onResetFilters = viewModel::resetStudioFilters,
                                     onSuggestTimestamps = viewModel::suggestTimestampsForStudio,
+                                    onFindLocalHighlights = viewModel::findLocalSceneHighlightsForStudio,
+                                    onClearLocalHighlights = viewModel::clearLocalSceneHighlightsForStudio,
+                                    onSelectLocalHighlight = viewModel::selectLocalSceneHighlight,
                                     onExportManualClip = {
                                         viewModel.exportManualStudioClip { clip ->
                                             lastCompletedExport = clip
@@ -642,7 +645,8 @@ private fun AuthenticatedAiClipperContent(
                                             viewModel.onSharedLinkReceived(embeddedUrl)
                                         }
                                         navController.popBackStack()
-                                    }
+                                    },
+                                    onDownloadFeedback = viewModel::postStatusMessage
                                 )
                             }
 
@@ -782,6 +786,7 @@ private fun AuthenticatedAiClipperContent(
                                 ExportsScreen(
                                     exportedClips = exportedClips,
                                     onSaveToGallery = viewModel::saveExportToGallery,
+                                    onDownloadExport = viewModel::downloadExportToPhone,
                                     onOpenShareSheet = viewModel::openShareSheetForClip,
                                     onDeleteExport = viewModel::deleteExportedClip
                                 )
@@ -850,6 +855,8 @@ private fun AuthenticatedAiClipperContent(
                                     onRegenerateCaption = viewModel::regenerateCaptionWithTone,
                                     onGenerateSubtitles = viewModel::generateSubtitlesForActiveSegment,
                                     onUpdateSubtitleCue = viewModel::updateSubtitleCueText,
+                                    onAddSubtitleCue = viewModel::addManualSubtitleCue,
+                                    onRemoveSubtitleCue = viewModel::removeSubtitleCue,
                                     onSaveChanges = viewModel::saveEditorChanges,
                                     onSaveDirectToGallery = { seg, srcUri ->
                                         viewModel.exportSegment(seg, srcUri)
@@ -938,6 +945,7 @@ private fun AuthenticatedAiClipperContent(
                                     shareCaption = resolvedCaption,
                                     onGetShareUri = viewModel::getShareUri,
                                     onSaveToGallery = viewModel::saveExportToGallery,
+                                    onDownloadToPhone = viewModel::downloadExportToPhone,
                                     onOpenShareSheet = viewModel::openShareSheetForClip,
                                     onShareFeedback = viewModel::postStatusMessage,
                                     onEditAgain = {
