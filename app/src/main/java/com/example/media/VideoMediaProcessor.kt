@@ -5,6 +5,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -71,6 +73,72 @@ class VideoMediaProcessor(private val context: Context) {
             .build()
     }
 
+    fun isLocalMediaUriReadable(uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase()
+        return when (scheme) {
+            "file" -> {
+                val path = uri.path
+                !path.isNullOrBlank() && runCatching {
+                    val f = File(path)
+                    f.exists() && f.canRead() && f.length() > 0L
+                }.getOrDefault(false)
+            }
+            "android.resource" -> {
+                runCatching {
+                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+                }.getOrDefault(false) || runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { true } ?: false
+                }.getOrDefault(false)
+            }
+            "content" -> {
+                runCatching {
+                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                        afd.length != 0L
+                    } ?: false
+                }.getOrDefault(false) || runCatching {
+                    context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+                }.getOrDefault(false) || runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { true } ?: false
+                }.getOrDefault(false)
+            }
+            else -> false
+        }
+    }
+
+    fun isPlayableUriAccessible(uriString: String?): Boolean {
+        if (uriString.isNullOrBlank()) return false
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase()
+        return if (scheme == "http" || scheme == "https") {
+            UrlSecurityValidator.isSafeExternalHttpUrl(uriString)
+        } else {
+            isLocalMediaUriReadable(uri)
+        }
+    }
+
+    fun isDefinitelyStaleLocalUri(uriString: String?): Boolean {
+        if (uriString.isNullOrBlank()) return true
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return true
+        val scheme = uri.scheme?.lowercase()
+        if (scheme == "http" || scheme == "https") {
+            return !UrlSecurityValidator.isSafeExternalHttpUrl(uriString)
+        }
+        if (scheme == "file") {
+            return !isLocalMediaUriReadable(uri)
+        }
+        if (scheme == "content") {
+            return try {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.close()
+                false
+            } catch (_: SecurityException) {
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        return false
+    }
+
     suspend fun resolveDurableLocalUri(uri: Uri): Uri = withContext(Dispatchers.IO) {
         val scheme = uri.scheme?.lowercase()
         if (scheme == "file" || scheme == "android.resource") return@withContext uri
@@ -86,7 +154,7 @@ class VideoMediaProcessor(private val context: Context) {
 
         val authority = uri.authority.orEmpty().lowercase()
         val isTempPickerUri = authority.contains("picker") || authority.contains("photopicker")
-        if (persistableGranted && !isTempPickerUri) {
+        if (persistableGranted && !isTempPickerUri && isLocalMediaUriReadable(uri)) {
             return@withContext uri
         }
 
@@ -110,7 +178,9 @@ class VideoMediaProcessor(private val context: Context) {
         }
 
         val copied = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { input ->
+            val openedStream = context.contentResolver.openInputStream(uri)
+                ?: context.contentResolver.openAssetFileDescriptor(uri, "r")?.createInputStream()
+            openedStream?.use { input ->
                 FileOutputStream(destFile).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     var total = 0L
@@ -126,7 +196,7 @@ class VideoMediaProcessor(private val context: Context) {
                     output.flush()
                 }
             }
-            destFile.exists() && destFile.length() > 1024L
+            destFile.exists() && destFile.length() > 128L
         }.getOrDefault(false)
 
         if (copied) {
@@ -288,37 +358,138 @@ class VideoMediaProcessor(private val context: Context) {
         val displayName = queryDisplayName(context.contentResolver, uri)
             ?: uri.lastPathSegment?.substringBefore('?')?.ifBlank { null }
             ?: "Video_Klip"
+        val cleanTitle = displayName.substringBeforeLast('.').ifBlank { displayName }
+        val scheme = uri.scheme?.lowercase()
+        val isHttp = scheme == "http" || scheme == "https"
+
+        var durationMs = 0L
+        var width = 0
+        var height = 0
+        var rotation = 0
+        var lastError: Throwable? = null
+
         val retriever = MediaMetadataRetriever()
         try {
             setRetrieverSource(retriever, uri)
-            val durationMs = retriever.extractMetadata(
+            durationMs = retriever.extractMetadata(
                 MediaMetadataRetriever.METADATA_KEY_DURATION
             )?.toLongOrNull() ?: 0L
-            val width = retriever.extractMetadata(
+            width = retriever.extractMetadata(
                 MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH
-            )?.toIntOrNull() ?: 1080
-            val height = retriever.extractMetadata(
+            )?.toIntOrNull() ?: 0
+            height = retriever.extractMetadata(
                 MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT
-            )?.toIntOrNull() ?: 1920
-            val rotation = retriever.extractMetadata(
+            )?.toIntOrNull() ?: 0
+            rotation = retriever.extractMetadata(
                 MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION
             )?.toIntOrNull() ?: 0
-
-            val (effectiveW, effectiveH) = if (rotation == 90 || rotation == 270) {
-                height to width
-            } else {
-                width to height
-            }
-
-            VideoMetadata(
-                uriString = uri.toString(),
-                title = displayName.substringBeforeLast('.').ifBlank { displayName },
-                durationMs = max(durationMs, 1_000L),
-                width = effectiveW,
-                height = effectiveH
-            )
+        } catch (t: Throwable) {
+            lastError = t
+            Log.w("VideoMediaProcessor", "MediaMetadataRetriever failed for $uri, trying MediaExtractor fallback", t)
         } finally {
             runCatching { retriever.release() }
+        }
+
+        if (durationMs <= 0L || width <= 0 || height <= 0) {
+            val extracted = runCatching { extractMetadataWithExtractor(uri) }
+                .onFailure { if (lastError == null) lastError = it }
+                .getOrNull()
+            if (extracted != null) {
+                if (durationMs <= 0L && extracted.durationMs > 0L) durationMs = extracted.durationMs
+                if (width <= 0 && extracted.width > 0) width = extracted.width
+                if (height <= 0 && extracted.height > 0) height = extracted.height
+                if (rotation == 0 && extracted.rotation != 0) rotation = extracted.rotation
+            }
+        }
+
+        if ((durationMs <= 0L || width <= 0 || height <= 0) && !isHttp && !isLocalMediaUriReadable(uri)) {
+            throw IllegalStateException(
+                "File video tidak dapat diakses dari perangkat. Pastikan file masih ada atau pilih ulang.",
+                lastError
+            )
+        }
+
+        val resolvedW = if (width > 0) width else 1080
+        val resolvedH = if (height > 0) height else 1920
+        val (effectiveW, effectiveH) = if (rotation == 90 || rotation == 270) {
+            resolvedH to resolvedW
+        } else {
+            resolvedW to resolvedH
+        }
+        val effectiveDuration = if (durationMs > 0L) max(durationMs, 1_000L) else 30_000L
+
+        VideoMetadata(
+            uriString = uri.toString(),
+            title = cleanTitle,
+            durationMs = effectiveDuration,
+            width = effectiveW,
+            height = effectiveH
+        )
+    }
+
+    private data class ExtractorMetrics(
+        val durationMs: Long,
+        val width: Int,
+        val height: Int,
+        val rotation: Int
+    )
+
+    private fun extractMetadataWithExtractor(uri: Uri): ExtractorMetrics {
+        val extractor = MediaExtractor()
+        try {
+            val scheme = uri.scheme?.lowercase()
+            if (scheme == "http" || scheme == "https") {
+                val safeUrl = UrlSecurityValidator.normalizeAndValidateExternalHttpUrl(uri.toString())
+                    ?: throw SecurityException("URL stream tidak valid.")
+                extractor.setDataSource(safeUrl, emptyMap())
+            } else if (scheme == "file" && !uri.path.isNullOrBlank()) {
+                extractor.setDataSource(uri.path!!)
+            } else {
+                val setViaContext = runCatching {
+                    extractor.setDataSource(context, uri, null)
+                    true
+                }.getOrDefault(false)
+                if (!setViaContext) {
+                    val afd = context.contentResolver.openAssetFileDescriptor(uri, "r")
+                        ?: throw IllegalStateException("URI video tidak terbuka.")
+                    afd.use {
+                        if (it.length >= 0L) {
+                            extractor.setDataSource(it.fileDescriptor, it.startOffset, it.length)
+                        } else {
+                            extractor.setDataSource(it.fileDescriptor)
+                        }
+                    }
+                }
+            }
+
+            var durationMs = 0L
+            var width = 0
+            var height = 0
+            var rotation = 0
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                    val trackDurMs = format.getLong(MediaFormat.KEY_DURATION) / 1000L
+                    if (trackDurMs > durationMs) durationMs = trackDurMs
+                }
+                if (mime.startsWith("video/") && width <= 0) {
+                    if (format.containsKey(MediaFormat.KEY_WIDTH)) {
+                        width = format.getInteger(MediaFormat.KEY_WIDTH)
+                    }
+                    if (format.containsKey(MediaFormat.KEY_HEIGHT)) {
+                        height = format.getInteger(MediaFormat.KEY_HEIGHT)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                        format.containsKey(MediaFormat.KEY_ROTATION)
+                    ) {
+                        rotation = format.getInteger(MediaFormat.KEY_ROTATION)
+                    }
+                }
+            }
+            return ExtractorMetrics(durationMs, width, height, rotation)
+        } finally {
+            runCatching { extractor.release() }
         }
     }
 
@@ -408,8 +579,44 @@ class VideoMediaProcessor(private val context: Context) {
             val safeUrl = UrlSecurityValidator.normalizeAndValidateExternalHttpUrl(uri.toString())
                 ?: throw SecurityException("URL stream tidak valid atau mengarah ke jaringan lokal.")
             retriever.setDataSource(safeUrl, HashMap())
-        } else {
+            return
+        }
+        if (scheme == "file" && !uri.path.isNullOrBlank()) {
+            val pathOk = runCatching {
+                retriever.setDataSource(uri.path!!)
+                true
+            }.getOrDefault(false)
+            if (pathOk) return
+        }
+        val contextOk = runCatching {
             retriever.setDataSource(context, uri)
+            true
+        }.getOrDefault(false)
+        if (contextOk) return
+
+        val afd = context.contentResolver.openAssetFileDescriptor(uri, "r")
+        if (afd != null) {
+            val afdOk = afd.use { descriptor ->
+                runCatching {
+                    if (descriptor.length >= 0L) {
+                        retriever.setDataSource(
+                            descriptor.fileDescriptor,
+                            descriptor.startOffset,
+                            descriptor.length
+                        )
+                    } else {
+                        retriever.setDataSource(descriptor.fileDescriptor)
+                    }
+                    true
+                }.getOrDefault(false)
+            }
+            if (afdOk) return
+        }
+
+        val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+            ?: throw IllegalStateException("Sumber video lokal tidak dapat dibuka.")
+        pfd.use { descriptor ->
+            retriever.setDataSource(descriptor.fileDescriptor)
         }
     }
 

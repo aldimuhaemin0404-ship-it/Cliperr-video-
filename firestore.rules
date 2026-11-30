@@ -59,6 +59,14 @@ service cloud.firestore {
       return val is string && val in ['HD_1080P', 'HD_720P', 'SD_480P'];
     }
 
+    function isValidBatchStatus(val) {
+      return val is string && val in ['QUEUED', 'UPLOADING_CLOUD', 'INSPECTING', 'ANALYZING', 'RENDERING', 'COMPLETED', 'FAILED', 'CANCELLED'];
+    }
+
+    function isValidBatchExecutionMode(val) {
+      return val is string && val in ['CLOUD_AI_PIPELINE', 'BACKEND_WEBHOOK'];
+    }
+
     function isSafeUriString(val, maxLen) {
       return val is string &&
              val.size() >= 1 &&
@@ -212,6 +220,44 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidCloudBatchJob(data, userId, jobId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             isValidId(data.jobId) &&
+             data.jobId == jobId &&
+             data.sourceLabel is string &&
+             data.sourceLabel.size() >= 1 &&
+             data.sourceLabel.size() <= 200 &&
+             isSafeUriString(data.sourceUri, 1000) &&
+             data.socialLink is bool &&
+             data.durationMs is int &&
+             data.durationMs >= 0 &&
+             data.durationMs <= 86400000 &&
+             isValidBatchStatus(data.status) &&
+             isValidBatchExecutionMode(data.executionMode) &&
+             data.progressPercent is int &&
+             data.progressPercent >= 0 &&
+             data.progressPercent <= 100 &&
+             data.stageDetail is string &&
+             data.stageDetail.size() <= 300 &&
+             isValidPlatform(data.targetPlatform) &&
+             isValidFilter(data.videoFilter) &&
+             data.includeWatermark is bool &&
+             data.autoExportTopClip is bool &&
+             (!('remoteBackendEndpoint' in data) || isSafeUriString(data.remoteBackendEndpoint, 500)) &&
+             (!('cloudPayloadSummary' in data) || (data.cloudPayloadSummary is string && data.cloudPayloadSummary.size() <= 1500)) &&
+             (!('createdProjectId' in data) || (data.createdProjectId is int && data.createdProjectId >= 0)) &&
+             data.generatedClipsCount is int &&
+             data.generatedClipsCount >= 0 &&
+             data.generatedClipsCount <= 50 &&
+             (!('exportedClipId' in data) || (data.exportedClipId is int && data.exportedClipId >= 0)) &&
+             data.notificationSent is bool &&
+             (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 300)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // 4. Collection Rules
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -358,6 +404,66 @@ service cloud.firestore {
                          ]);
 
         allow delete: if isValidId(userId) && isValidId(exportId) && isOwner(userId);
+      }
+
+      match /batchJobs/{jobId} {
+        allow get: if isValidId(userId) && isValidId(jobId) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isValidId(userId) &&
+                         isValidId(jobId) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'jobId', 'sourceLabel', 'sourceUri', 'socialLink',
+                           'durationMs', 'status', 'executionMode', 'progressPercent',
+                           'stageDetail', 'targetPlatform', 'videoFilter', 'includeWatermark',
+                           'autoExportTopClip', 'generatedClipsCount', 'notificationSent',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'jobId', 'sourceLabel', 'sourceUri', 'socialLink',
+                           'durationMs', 'status', 'executionMode', 'progressPercent',
+                           'stageDetail', 'targetPlatform', 'videoFilter', 'includeWatermark',
+                           'autoExportTopClip', 'remoteBackendEndpoint', 'cloudPayloadSummary',
+                           'createdProjectId', 'generatedClipsCount', 'exportedClipId',
+                           'notificationSent', 'errorMessage', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCloudBatchJob(incoming(), userId, jobId);
+
+        allow update: if isValidId(userId) &&
+                         isValidId(jobId) &&
+                         isOwner(userId) &&
+                         isValidCloudBatchJob(incoming(), userId, jobId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().jobId == existing().jobId &&
+                         incoming().sourceUri == existing().sourceUri &&
+                         incoming().socialLink == existing().socialLink &&
+                         incoming().createdAt == existing().createdAt && (
+                           (
+                             existing().status in ['QUEUED', 'UPLOADING_CLOUD', 'INSPECTING', 'ANALYZING', 'RENDERING'] &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'sourceLabel', 'durationMs', 'status', 'executionMode',
+                               'progressPercent', 'stageDetail', 'remoteBackendEndpoint',
+                               'cloudPayloadSummary', 'createdProjectId', 'generatedClipsCount',
+                               'exportedClipId', 'notificationSent', 'errorMessage', 'updatedAt'
+                             ])
+                           ) || (
+                             existing().status == 'COMPLETED' &&
+                             incoming().status == 'COMPLETED' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'notificationSent', 'updatedAt'
+                             ])
+                           ) || (
+                             existing().status in ['FAILED', 'CANCELLED'] &&
+                             incoming().status == 'QUEUED' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'status', 'executionMode', 'progressPercent', 'stageDetail',
+                               'remoteBackendEndpoint', 'notificationSent', 'errorMessage', 'updatedAt'
+                             ])
+                           )
+                         );
+
+        allow delete: if isValidId(userId) && isValidId(jobId) && isOwner(userId);
       }
     }
   }

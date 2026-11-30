@@ -2,6 +2,9 @@ package com.example.data.firebase
 
 import androidx.annotation.Keep
 import com.example.domain.model.AspectRatioPreset
+import com.example.domain.model.BatchExecutionMode
+import com.example.domain.model.BatchItemStatus
+import com.example.domain.model.BatchQueueItem
 import com.example.domain.model.CaptionTone
 import com.example.domain.model.ClipProject
 import com.example.domain.model.ClipSegment
@@ -174,6 +177,61 @@ data class CloudExportedClip(
         aspectRatio = safeEnumValueOf(aspectRatio, AspectRatioPreset.VERTICAL_9_16),
         galleryUri = galleryUri,
         exportedAtMs = (createdAt?.seconds ?: 0L) * 1000L
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CloudBatchJob(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val jobId: String = "",
+    val sourceLabel: String = "",
+    val sourceUri: String = "",
+    val socialLink: Boolean = false,
+    val durationMs: Long = 0L,
+    val status: String = BatchItemStatus.QUEUED.name,
+    val executionMode: String = BatchExecutionMode.CLOUD_AI_PIPELINE.name,
+    val progressPercent: Long = 0L,
+    val stageDetail: String = "",
+    val targetPlatform: String = TargetPlatform.REELS_TIKTOK.name,
+    val videoFilter: String = VideoFilterPreset.NONE.name,
+    val includeWatermark: Boolean = false,
+    val autoExportTopClip: Boolean = true,
+    val remoteBackendEndpoint: String? = null,
+    val cloudPayloadSummary: String? = null,
+    val createdProjectId: Long? = null,
+    val generatedClipsCount: Long = 0L,
+    val exportedClipId: Long? = null,
+    val notificationSent: Boolean = false,
+    val errorMessage: String? = null,
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+) {
+    fun toDomain(): BatchQueueItem = BatchQueueItem(
+        id = jobId.ifBlank { id },
+        sourceLabel = sourceLabel.ifBlank { "Video Cloud" },
+        sourceUri = sourceUri,
+        isSocialLink = socialLink,
+        durationMs = durationMs.coerceAtLeast(0L),
+        status = safeEnumValueOf(status, BatchItemStatus.QUEUED),
+        executionMode = safeEnumValueOf(executionMode, BatchExecutionMode.CLOUD_AI_PIPELINE),
+        progressPercent = progressPercent.toInt().coerceIn(0, 100),
+        stageDetail = stageDetail.ifBlank { "Tersinkron dari Cloud Firestore" },
+        targetPlatform = safeEnumValueOf(targetPlatform, TargetPlatform.REELS_TIKTOK),
+        videoFilter = safeEnumValueOf(videoFilter, VideoFilterPreset.NONE),
+        includeWatermark = includeWatermark,
+        autoExportTopClip = autoExportTopClip,
+        remoteBackendEndpoint = remoteBackendEndpoint,
+        cloudPayloadSummary = cloudPayloadSummary,
+        createdProjectId = createdProjectId?.takeIf { it > 0L },
+        generatedClipsCount = generatedClipsCount.toInt().coerceIn(0, 50),
+        exportedClipId = exportedClipId?.takeIf { it > 0L },
+        cloudSynced = true,
+        notificationSent = notificationSent,
+        errorMessage = errorMessage?.takeIf { it.isNotBlank() },
+        createdAtMs = (createdAt?.seconds ?: 0L) * 1000L,
+        updatedAtMs = (updatedAt?.seconds ?: createdAt?.seconds ?: 0L) * 1000L
     )
 }
 
@@ -351,3 +409,78 @@ internal fun ExportedClip.toFirestoreUpdateMap(): Map<String, Any> =
         "galleryUri" to sanitizeGalleryUriOrNull(galleryUri),
         "updatedAt" to FieldValue.serverTimestamp()
     ).filterValues { it != null }.mapValues { it.value!! }
+
+internal fun sanitizeSafeBatchId(rawId: String): String =
+    rawId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        .take(120)
+        .ifBlank { "job_${System.currentTimeMillis()}" }
+
+internal fun BatchQueueItem.toFirestoreCreateMap(userId: String): Map<String, Any> {
+    val safeJobId = sanitizeSafeBatchId(id)
+    val safeEndpoint = sanitizeCloudUriOrNull(remoteBackendEndpoint)
+        ?.takeIf { it.lowercase().startsWith("https://") }
+        ?.take(500)
+    return mapOf<String, Any?>(
+        "userId" to userId,
+        "jobId" to safeJobId,
+        "sourceLabel" to sourceLabel.trim().ifEmpty { "Video Batch" }.take(200),
+        "sourceUri" to sanitizeProjectSourceUri(sourceUri),
+        "socialLink" to isSocialLink,
+        "durationMs" to durationMs.coerceIn(0L, 86_400_000L),
+        "status" to status.name,
+        "executionMode" to executionMode.name,
+        "progressPercent" to progressPercent.toLong().coerceIn(0L, 100L),
+        "stageDetail" to stageDetail.trim().take(300),
+        "targetPlatform" to targetPlatform.name,
+        "videoFilter" to videoFilter.name,
+        "includeWatermark" to includeWatermark,
+        "autoExportTopClip" to autoExportTopClip,
+        "remoteBackendEndpoint" to safeEndpoint,
+        "cloudPayloadSummary" to cloudPayloadSummary?.trim()?.takeIf { it.isNotEmpty() }?.take(1500),
+        "createdProjectId" to createdProjectId?.takeIf { it >= 0L },
+        "generatedClipsCount" to generatedClipsCount.toLong().coerceIn(0L, 50L),
+        "exportedClipId" to exportedClipId?.takeIf { it >= 0L },
+        "notificationSent" to notificationSent,
+        "errorMessage" to errorMessage?.trim()?.takeIf { it.isNotEmpty() }?.take(300),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    ).filterValues { it != null }.mapValues { it.value!! }
+}
+
+internal fun BatchQueueItem.toFirestoreUpdateMap(): Map<String, Any> {
+    val safeEndpoint = sanitizeCloudUriOrNull(remoteBackendEndpoint)
+        ?.takeIf { it.lowercase().startsWith("https://") }
+        ?.take(500)
+    return mapOf<String, Any?>(
+        "sourceLabel" to sourceLabel.trim().ifEmpty { "Video Batch" }.take(200),
+        "durationMs" to durationMs.coerceIn(0L, 86_400_000L),
+        "status" to status.name,
+        "executionMode" to executionMode.name,
+        "progressPercent" to progressPercent.toLong().coerceIn(0L, 100L),
+        "stageDetail" to stageDetail.trim().take(300),
+        "remoteBackendEndpoint" to safeEndpoint,
+        "cloudPayloadSummary" to cloudPayloadSummary?.trim()?.takeIf { it.isNotEmpty() }?.take(1500),
+        "createdProjectId" to createdProjectId?.takeIf { it >= 0L },
+        "generatedClipsCount" to generatedClipsCount.toLong().coerceIn(0L, 50L),
+        "exportedClipId" to exportedClipId?.takeIf { it >= 0L },
+        "notificationSent" to notificationSent,
+        "errorMessage" to errorMessage?.trim()?.takeIf { it.isNotEmpty() }?.take(300),
+        "updatedAt" to FieldValue.serverTimestamp()
+    ).filterValues { it != null }.mapValues { it.value!! }
+}
+
+internal fun BatchQueueItem.toFirestoreRetryUpdateMap(): Map<String, Any> {
+    val safeEndpoint = sanitizeCloudUriOrNull(remoteBackendEndpoint)
+        ?.takeIf { it.lowercase().startsWith("https://") }
+        ?.take(500)
+    return mapOf<String, Any?>(
+        "status" to BatchItemStatus.QUEUED.name,
+        "executionMode" to executionMode.name,
+        "progressPercent" to 0L,
+        "stageDetail" to stageDetail.trim().ifEmpty { "Siap diproses ulang di cloud" }.take(300),
+        "remoteBackendEndpoint" to safeEndpoint,
+        "notificationSent" to false,
+        "errorMessage" to "",
+        "updatedAt" to FieldValue.serverTimestamp()
+    ).filterValues { it != null }.mapValues { it.value!! }
+}

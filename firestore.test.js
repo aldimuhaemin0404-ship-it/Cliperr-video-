@@ -102,6 +102,34 @@ function validExportPayload(
   };
 }
 
+function validBatchJobPayload(
+  userId,
+  jobId = "job_101",
+  now = new Date(Date.now() - 2000)
+) {
+  return {
+    userId,
+    jobId,
+    sourceLabel: "podcast_kreator.mp4",
+    sourceUri: "content://media/external/video/media/101",
+    socialLink: false,
+    durationMs: 45000,
+    status: "QUEUED",
+    executionMode: "CLOUD_AI_PIPELINE",
+    progressPercent: 0,
+    stageDetail: "Tersinkron ke antrean cloud",
+    targetPlatform: "REELS_TIKTOK",
+    videoFilter: "VIVID",
+    includeWatermark: false,
+    autoExportTopClip: true,
+    cloudPayloadSummary: "frames=4;width=1080;height=1920",
+    generatedClipsCount: 0,
+    notificationSent: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
 before(async () => {
   const rules = fs.readFileSync("./firestore.rules", "utf8");
   testEnv = await initializeTestEnvironment({
@@ -145,6 +173,17 @@ test("Unauthenticated requests are denied across all collections", async () => {
   );
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).collection("exports").get()
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("batchJobs").get()
+  );
+  await assertFails(
+    unauthDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("batchJobs")
+      .doc("job_101")
+      .set(validBatchJobPayload(ALICE_UID, "job_101"))
   );
 });
 
@@ -427,6 +466,128 @@ test("Security bounds reject cross-user access, @DocumentId id key, orphaned seg
       .set({
         ...validSegmentPayload(ALICE_UID, "proj_10", now),
         includeWatermark: "yes",
+      })
+  );
+});
+
+test("Cloud batchJobs lifecycle: owner create/progress/complete/notify/retry succeeds and security bounds hold", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 5000);
+
+  const jobRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("batchJobs")
+    .doc("job_101");
+
+  // Create batch job in cloud
+  await assertSucceeds(jobRef.set(validBatchJobPayload(ALICE_UID, "job_101", now)));
+
+  // List batchJobs for owner
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("batchJobs").get()
+  );
+
+  // Cross-user access denied
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("batchJobs").get()
+  );
+  await assertFails(
+    bobDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("batchJobs")
+      .doc("job_101")
+      .update({ status: "FAILED", updatedAt: new Date(Date.now() - 1000) })
+  );
+
+  // Transition through UPLOADING_CLOUD -> ANALYZING -> COMPLETED
+  await assertSucceeds(
+    jobRef.update({
+      status: "UPLOADING_CLOUD",
+      progressPercent: 18,
+      stageDetail: "Mengunggah metadata & keyframe ke Cloud…",
+      updatedAt: new Date(Date.now() - 3000),
+    })
+  );
+  await assertSucceeds(
+    jobRef.update({
+      status: "COMPLETED",
+      progressPercent: 100,
+      stageDetail: "5 klip terbaik siap diedit",
+      createdProjectId: 42,
+      generatedClipsCount: 5,
+      exportedClipId: 99,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Terminal state locking: COMPLETED job allows marking notificationSent=true, rejects mutating results
+  await assertSucceeds(
+    jobRef.update({
+      notificationSent: true,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    jobRef.update({
+      generatedClipsCount: 99,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Failed job retry transition (FAILED -> QUEUED) succeeds; immutable sourceUri mutation fails
+  const failedRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("batchJobs")
+    .doc("job_102");
+  await assertSucceeds(
+    failedRef.set({
+      ...validBatchJobPayload(ALICE_UID, "job_102", now),
+      status: "FAILED",
+      errorMessage: "Perlu diproses ulang",
+    })
+  );
+  await assertSucceeds(
+    failedRef.update({
+      status: "QUEUED",
+      progressPercent: 0,
+      stageDetail: "Siap diproses ulang di cloud",
+      errorMessage: "",
+      notificationSent: false,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    failedRef.update({
+      sourceUri: "https://evil.example/hijack.mp4",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Invalid status / oversized progress / unsafe URI rejected
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("batchJobs")
+      .doc("job_bad")
+      .set({
+        ...validBatchJobPayload(ALICE_UID, "job_bad", now),
+        status: "HACKED_STATE",
+      })
+  );
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("batchJobs")
+      .doc("job_bad2")
+      .set({
+        ...validBatchJobPayload(ALICE_UID, "job_bad2", now),
+        progressPercent: 150,
       })
   );
 });

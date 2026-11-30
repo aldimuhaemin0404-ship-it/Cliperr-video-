@@ -245,4 +245,29 @@
     <string name="watermark_none_desc">Video bersih tanpa logo</string>
     <string name="watermark_brand_label">Dengan Watermark</string>
     <string name="watermark_brand_desc">Badge Aldi AI Clipper</string>
+
+    <!-- Cloud Auto-Update & Live Sync -->
+    <string name="cloud_update_chip_active">Auto Cloud</string>
+    <string name="cloud_update_chip_syncing">Sinkron…</string>
+    <string name="cloud_update_dialog_title">Pembaruan Otomatis via Cloud</string>
+    <string name="cloud_update_toggle_title">Sinkronkan Otomatis Saat Dibuka</string>
+    <string name="cloud_update_toggle_desc">Perbarui proyek, klip, preset AI, &amp; katalog video langsung dari Cloud tanpa unduh ulang APK.</string>
+    <string name="cloud_update_sync_now">Sinkronkan Cloud Sekarang</string>
+    <string name="cloud_update_play_store_cta">Periksa Update di Google Play</string>
+
+    <!-- Cloud Batch Queue & Notifications -->
+    <string name="notification_channel_cloud_batch_name">Cloud Batch &amp; Analisis AI</string>
+    <string name="notification_channel_cloud_batch_desc">Notifikasi saat unggahan batch dan analisis AI di Cloud selesai diproses.</string>
+    <string name="batch_cloud_section_title">Antrean Upload &amp; AI Backend Cloud</string>
+    <string name="batch_cloud_sync_badge">Cloud Firestore Aktif</string>
+    <string name="batch_cloud_local_badge">Antrean Lokal + Gemini AI</string>
+    <string name="batch_cloud_notify_toggle">Notifikasi saat analisis cloud selesai</string>
+    <string name="batch_cloud_notify_grant_cta">Izinkan Notifikasi</string>
+    <string name="batch_cloud_notify_granted">Notifikasi Aktif</string>
+    <string name="batch_cloud_backend_endpoint_label">Endpoint Backend Webhook HTTPS (Opsional)</string>
+    <string name="batch_cloud_backend_endpoint_hint">https://api.domain-anda.com/analyze-batch</string>
+    <string name="batch_cloud_backend_save">Simpan Endpoint</string>
+    <string name="batch_cloud_start_all">Upload &amp; Proses di Cloud</string>
+    <string name="batch_cloud_mode_gemini">Cloud Gemini AI</string>
+    <string name="batch_cloud_mode_webhook">Backend Webhook HTTPS</string>
 </resources>

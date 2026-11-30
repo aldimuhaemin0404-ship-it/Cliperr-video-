@@ -1,13 +1,19 @@
 package com.example.domain.model
 
 enum class BatchItemStatus(val label: String) {
-    QUEUED("Menunggu"),
+    QUEUED("Menunggu Cloud"),
+    UPLOADING_CLOUD("Unggah Cloud"),
     INSPECTING("Memeriksa"),
-    ANALYZING("Analisis AI"),
+    ANALYZING("Analisis Cloud"),
     RENDERING("Render MP4"),
     COMPLETED("Selesai"),
     FAILED("Perlu Ulang"),
     CANCELLED("Dibatalkan")
+}
+
+enum class BatchExecutionMode(val label: String) {
+    CLOUD_AI_PIPELINE("Cloud Gemini AI"),
+    BACKEND_WEBHOOK("Backend Webhook HTTPS")
 }
 
 data class BatchQueueItem(
@@ -17,19 +23,27 @@ data class BatchQueueItem(
     val isSocialLink: Boolean = false,
     val durationMs: Long = 0L,
     val status: BatchItemStatus = BatchItemStatus.QUEUED,
+    val executionMode: BatchExecutionMode = BatchExecutionMode.CLOUD_AI_PIPELINE,
     val progressPercent: Int = 0,
-    val stageDetail: String = "Menunggu antrean proses",
+    val stageDetail: String = "Menunggu antrean cloud",
     val targetPlatform: TargetPlatform = TargetPlatform.REELS_TIKTOK,
     val videoFilter: VideoFilterPreset = VideoFilterPreset.NONE,
     val includeWatermark: Boolean = false,
     val autoExportTopClip: Boolean = true,
+    val remoteBackendEndpoint: String? = null,
+    val cloudPayloadSummary: String? = null,
     val createdProjectId: Long? = null,
     val generatedClipsCount: Int = 0,
     val exportedClipId: Long? = null,
-    val errorMessage: String? = null
+    val cloudSynced: Boolean = false,
+    val notificationSent: Boolean = false,
+    val errorMessage: String? = null,
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val updatedAtMs: Long = createdAtMs
 ) {
     val isActive: Boolean
-        get() = status == BatchItemStatus.INSPECTING ||
+        get() = status == BatchItemStatus.UPLOADING_CLOUD ||
+            status == BatchItemStatus.INSPECTING ||
             status == BatchItemStatus.ANALYZING ||
             status == BatchItemStatus.RENDERING
 
@@ -43,7 +57,10 @@ data class BatchQueueConfig(
     val targetPlatform: TargetPlatform = TargetPlatform.REELS_TIKTOK,
     val videoFilter: VideoFilterPreset = VideoFilterPreset.NONE,
     val includeWatermark: Boolean = false,
-    val autoExportTopClip: Boolean = true
+    val autoExportTopClip: Boolean = true,
+    val executionMode: BatchExecutionMode = BatchExecutionMode.CLOUD_AI_PIPELINE,
+    val notifyOnCompletion: Boolean = true,
+    val remoteBackendEndpoint: String = ""
 )
 
 enum class ExportJobStatus(val label: String) {

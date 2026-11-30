@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.net.Uri
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -54,6 +55,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +71,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -105,9 +108,12 @@ fun MainVideoPlayer(
     seekRequest: Pair<Long, Long>? = null,
     playRangeRequest: Triple<Long, Long, Long>? = null,
     onPositionChanged: (Long) -> Unit = {},
+    onMediaResolved: (Long, Int, Int) -> Unit = { _, _, _ -> },
+    onPickAnotherVideo: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val latestOnMediaResolved by rememberUpdatedState(onMediaResolved)
     var isPlaying by remember(videoUri) { mutableStateOf(false) }
     var isBuffering by remember(videoUri) { mutableStateOf(false) }
     var isMuted by remember { mutableStateOf(false) }
@@ -129,6 +135,19 @@ fun MainVideoPlayer(
         }
     }
 
+    val retryPlayback: () -> Unit = {
+        playbackNotice = null
+        if (hasAttachedEffects) {
+            runCatching { exoPlayer.setVideoEffects(emptyList()) }
+            hasAttachedEffects = false
+        }
+        val directSource = MediaPlaybackCache.buildDirectMediaSourceFactory(context)
+            .createMediaSource(MediaItem.fromUri(videoUri))
+        exoPlayer.setMediaSource(directSource)
+        exoPlayer.playWhenReady = true
+        exoPlayer.prepare()
+    }
+
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -136,11 +155,22 @@ fun MainVideoPlayer(
                 if (playbackState == Player.STATE_READY) {
                     playbackNotice = null
                     val d = exoPlayer.duration
-                    if (d > 0L) durationMs = d
+                    if (d > 0L) {
+                        durationMs = d
+                        val size = exoPlayer.videoSize
+                        latestOnMediaResolved(d, size.width, size.height)
+                    }
                     bufferedPositionMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
                 } else if (playbackState == Player.STATE_ENDED) {
                     isPlaying = false
                     activeClipEndMs = null
+                }
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    val d = exoPlayer.duration.takeIf { it > 0L } ?: durationMs
+                    latestOnMediaResolved(d, videoSize.width, videoSize.height)
                 }
             }
 
@@ -152,6 +182,7 @@ fun MainVideoPlayer(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                Log.e("MainVideoPlayer", "Playback failed (${error.errorCodeName}) for $videoUri", error)
                 if (!hasRetriedDirect) {
                     hasRetriedDirect = true
                     playbackNotice = null
@@ -169,7 +200,7 @@ fun MainVideoPlayer(
                 }
                 isBuffering = false
                 isPlaying = false
-                playbackNotice = "Video siap dimuat ulang. Ketuk tombol di bawah untuk memutar."
+                playbackNotice = "Video siap dimuat ulang. Ketuk Muat Ulang atau pilih video lain."
             }
         }
         exoPlayer.addListener(listener)
@@ -284,9 +315,7 @@ fun MainVideoPlayer(
                     .clickable {
                         activeClipEndMs = null
                         if (playbackNotice != null) {
-                            playbackNotice = null
-                            exoPlayer.prepare()
-                            exoPlayer.play()
+                            retryPlayback()
                         } else if (exoPlayer.isPlaying) {
                             exoPlayer.pause()
                             showOverlayOnPlay = true
@@ -370,29 +399,33 @@ fun MainVideoPlayer(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White
                             )
-                            TextButton(
-                                onClick = {
-                                    playbackNotice = null
-                                    if (hasAttachedEffects) {
-                                        runCatching { exoPlayer.setVideoEffects(emptyList()) }
-                                        hasAttachedEffects = false
-                                    }
-                                    val directSource = MediaPlaybackCache.buildDirectMediaSourceFactory(context)
-                                        .createMediaSource(MediaItem.fromUri(videoUri))
-                                    exoPlayer.setMediaSource(directSource)
-                                    exoPlayer.playWhenReady = true
-                                    exoPlayer.prepare()
-                                },
-                                modifier = Modifier.minimumInteractiveComponentSize()
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = null,
-                                    tint = FuturisticCyan,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Muat Ulang", color = FuturisticCyan)
+                                TextButton(
+                                    onClick = retryPlayback,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = null,
+                                        tint = FuturisticCyan,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Muat Ulang", color = FuturisticCyan)
+                                }
+                                if (onPickAnotherVideo != null) {
+                                    TextButton(
+                                        onClick = onPickAnotherVideo,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("main_player_pick_another_button")
+                                    ) {
+                                        Text("Pilih Video Lain", color = Color.White)
+                                    }
+                                }
                             }
                         }
                     }

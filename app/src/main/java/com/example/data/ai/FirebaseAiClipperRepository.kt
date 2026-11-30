@@ -17,6 +17,7 @@ import com.example.domain.model.SubtitleCue
 import com.example.domain.model.TargetPlatform
 import com.example.media.RoyaltyFreeMusicCatalog
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseException
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.content
@@ -25,6 +26,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.io.IOException
 import kotlin.math.max
 import kotlin.math.min
 
@@ -431,10 +433,39 @@ class FirebaseAiClipperRepository : AiClipperRepository {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "$operation failed", e)
-            throw IllegalStateException(
-                "Layanan Gemini AI sedang sibuk. Mencoba ulang secara otomatis…",
-                e
-            )
+            val chain = generateSequence(e as Throwable?) { it.cause }.take(10).toList()
+            val combinedMsg = chain
+                .mapNotNull { it.message }
+                .joinToString(" | ")
+            val upper = combinedMsg.uppercase()
+            val hasNetworkCause = chain.any { it is IOException }
+
+            val userMessage = when {
+                upper.contains("APP CHECK") ||
+                    upper.contains("APP_CHECK") ||
+                    upper.contains("ATTESTATION") ||
+                    upper.contains("DEBUG TOKEN") ->
+                    "Verifikasi Firebase App Check belum valid di backend untuk sesi Gemini AI. Pastikan layanan Firebase AI Logic dan token App Check proyek sudah aktif."
+
+                upper.contains("403") ||
+                    upper.contains("PERMISSION_DENIED") ||
+                    upper.contains("API_KEY_ANDROID_APP_BLOCKED") ||
+                    upper.contains("API_NOT_ACTIVATED") ->
+                    "Akses layanan Firebase AI Logic ditolak backend (kode 403 / otorisasi aplikasi). Periksa konfigurasi proyek Firebase."
+
+                upper.contains("429") || upper.contains("QUOTA") || upper.contains("RESOURCE_EXHAUSTED") ->
+                    "Kuota permintaan Gemini AI sedang padat. Tunggu beberapa saat lalu ketuk coba ulang."
+
+                hasNetworkCause || upper.contains("UNAVAILABLE") || upper.contains("UNKNOWNHOST") ->
+                    "Koneksi internet ke server Gemini AI terputus. Periksa jaringan Wi-Fi atau seluler Anda lalu coba lagi."
+
+                chain.any { it is FirebaseException } ->
+                    "Layanan Gemini AI mengembalikan kendala konfigurasi backend. Coba lagi setelah sinkronisasi proyek aktif."
+
+                else ->
+                    "Layanan Gemini AI sedang padat. Silakan coba analisis ulang beberapa saat lagi."
+            }
+            throw IllegalStateException(userMessage, e)
         }
     }
 

@@ -2,15 +2,18 @@ package com.example.data.network
 
 import com.example.domain.model.PopularVideoItem
 import com.example.domain.model.SocialSourcePlatform
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Curated open-access playable sample streams tagged by social format
- * so users on the Popular Videos discovery screen can search, preview,
- * trim, filter, and export real MP4 streams immediately.
+ * with live Cloud Catalog merging so remote catalog updates appear immediately
+ * without requiring an APK re-download.
  */
 object PopularVideosCatalog {
 
-    val items: List<PopularVideoItem> = listOf(
+    val defaultItems: List<PopularVideoItem> = listOf(
         PopularVideoItem(
             id = "pop_blazes",
             title = "Aksi Sinematik Api & Efek Visual",
@@ -84,4 +87,32 @@ object PopularVideosCatalog {
             thumbnailUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/WeAreGoingOnBullrun.jpg"
         )
     )
+
+    private val _itemsFlow = MutableStateFlow(defaultItems)
+    val itemsFlow: StateFlow<List<PopularVideoItem>> = _itemsFlow.asStateFlow()
+
+    val items: List<PopularVideoItem>
+        get() = _itemsFlow.value
+
+    fun updateCloudCatalog(remoteItems: List<PopularVideoItem>): List<PopularVideoItem> {
+        val sanitizedRemote = remoteItems.mapNotNull { candidate ->
+            val safeStream = UrlSecurityValidator.normalizeAndValidateExternalHttpUrl(candidate.streamUrl)
+                ?: return@mapNotNull null
+            val safeThumb = UrlSecurityValidator.normalizeAndValidateExternalHttpUrl(candidate.thumbnailUrl)
+                ?: candidate.thumbnailUrl
+            candidate.copy(
+                id = candidate.id.trim().ifBlank { "cloud_${safeStream.hashCode()}" },
+                title = candidate.title.trim().take(120).ifBlank { "Video Cloud Populer" },
+                author = candidate.author.trim().take(60).ifBlank { "@CloudCreator" },
+                viewsLabel = candidate.viewsLabel.trim().take(40).ifBlank { "Cloud • Baru" },
+                streamUrl = safeStream,
+                thumbnailUrl = safeThumb
+            )
+        }
+        val merged = (sanitizedRemote + defaultItems)
+            .distinctBy { it.id.ifBlank { it.streamUrl } }
+        _itemsFlow.value = merged
+        return merged
+    }
 }
+

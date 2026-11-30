@@ -3,10 +3,13 @@ package com.example.ui.components
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -153,16 +156,20 @@ fun SocialLinkPreviewCard(
     statusNote: String?,
     onAttachLocalVideo: () -> Unit,
     modifier: Modifier = Modifier,
-    originalUrl: String? = null
+    originalUrl: String? = null,
+    resolvedUrl: String? = null
 ) {
     val uriHandler = LocalUriHandler.current
-    val safeOriginalUrl = remember(originalUrl) {
+    val safeOriginalUrl = remember(originalUrl, resolvedUrl) {
         originalUrl?.takeIf { UrlSecurityValidator.isSafeExternalHttpUrl(it) }
+            ?: resolvedUrl?.takeIf { UrlSecurityValidator.isSafeExternalHttpUrl(it) }
     }
-    val embedPlayerUrl = remember(originalUrl) {
-        SocialLinkResolver.buildSafeEmbedUrl(originalUrl)
+    val embedPlayerUrl = remember(resolvedUrl, originalUrl) {
+        SocialLinkResolver.buildSafeEmbedUrl(resolvedUrl)
+            ?: SocialLinkResolver.buildSafeEmbedUrl(originalUrl)
     }
-    var showEmbeddedPlayer by remember(originalUrl) { mutableStateOf(false) }
+    var showEmbeddedPlayer by remember(embedPlayerUrl, originalUrl) { mutableStateOf(false) }
+    var embedNotice by remember(embedPlayerUrl) { mutableStateOf<String?>(null) }
 
     Surface(
         modifier = modifier
@@ -219,6 +226,29 @@ fun SocialLinkPreviewCard(
                                         val target = request?.url?.toString()
                                         return !UrlSecurityValidator.isSafeExternalHttpUrl(target)
                                     }
+
+                                    override fun onReceivedError(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                        error: WebResourceError?
+                                    ) {
+                                        if (request?.isForMainFrame == true) {
+                                            Log.w("SocialLinkPreviewCard", "Embed load issue: ${error?.description}")
+                                            embedNotice = "Pemutar web dibatasi sementara oleh platform. Buka link di browser atau tautkan video lokal."
+                                        }
+                                    }
+
+                                    override fun onReceivedHttpError(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                        errorResponse: WebResourceResponse?
+                                    ) {
+                                        val status = errorResponse?.statusCode ?: 0
+                                        if (request?.isForMainFrame == true && status >= 400) {
+                                            Log.w("SocialLinkPreviewCard", "Embed HTTP status: $status")
+                                            embedNotice = "Halaman video membatasi sematan ($status). Buka link asli atau pilih file video lokal."
+                                        }
+                                    }
                                 }
                                 webViewRef = this
                                 loadUrl(embedPlayerUrl)
@@ -226,11 +256,54 @@ fun SocialLinkPreviewCard(
                         },
                         update = { view ->
                             if (view.url != embedPlayerUrl) {
+                                embedNotice = null
                                 view.loadUrl(embedPlayerUrl)
                             }
                         },
                         modifier = Modifier.fillMaxSize()
                     )
+
+                    if (embedNotice != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xE00B0F1E),
+                            border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(10.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = embedNotice.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(
+                                        onClick = {
+                                            embedNotice = null
+                                            webViewRef?.reload()
+                                        },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Text("Muat Ulang", color = FuturisticCyan)
+                                    }
+                                    if (safeOriginalUrl != null) {
+                                        TextButton(
+                                            onClick = { runCatching { uriHandler.openUri(safeOriginalUrl) } },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Text("Buka Link", color = Color.White)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     IconButton(
                         onClick = { showEmbeddedPlayer = false },
@@ -655,6 +728,19 @@ fun VideoClipPlayerPreview(
         }
     }
 
+    val retryPlayback: () -> Unit = {
+        playbackNotice = null
+        if (hasAttachedEffects) {
+            runCatching { exoPlayer.setVideoEffects(emptyList()) }
+            hasAttachedEffects = false
+        }
+        val directSource = MediaPlaybackCache.buildDirectMediaSourceFactory(context)
+            .createMediaSource(MediaItem.fromUri(videoUri))
+        exoPlayer.setMediaSource(directSource)
+        exoPlayer.playWhenReady = true
+        exoPlayer.prepare()
+    }
+
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -672,6 +758,7 @@ fun VideoClipPlayerPreview(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                Log.e("VideoClipPlayerPreview", "Clip preview playback failed (${error.errorCodeName}) for $videoUri", error)
                 if (!hasRetriedDirect) {
                     hasRetriedDirect = true
                     playbackNotice = null
@@ -786,12 +873,7 @@ fun VideoClipPlayerPreview(
                 .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
                 .clickable {
                     if (playbackNotice != null) {
-                        playbackNotice = null
-                        val directSource = MediaPlaybackCache.buildDirectMediaSourceFactory(context)
-                            .createMediaSource(MediaItem.fromUri(videoUri))
-                        exoPlayer.setMediaSource(directSource)
-                        exoPlayer.prepare()
-                        exoPlayer.play()
+                        retryPlayback()
                     } else if (exoPlayer.isPlaying) {
                         exoPlayer.pause()
                         showOverlayOnPlay = true
@@ -899,18 +981,7 @@ fun VideoClipPlayerPreview(
                     border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f))
                 ) {
                     TextButton(
-                        onClick = {
-                            playbackNotice = null
-                            if (hasAttachedEffects) {
-                                runCatching { exoPlayer.setVideoEffects(emptyList()) }
-                                hasAttachedEffects = false
-                            }
-                            val directSource = MediaPlaybackCache.buildDirectMediaSourceFactory(context)
-                                .createMediaSource(MediaItem.fromUri(videoUri))
-                            exoPlayer.setMediaSource(directSource)
-                            exoPlayer.playWhenReady = true
-                            exoPlayer.prepare()
-                        },
+                        onClick = retryPlayback,
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(

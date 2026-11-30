@@ -165,7 +165,9 @@ private val topLevelDestinations = listOf(
 @Composable
 fun AiClipperApp(
     sharedLinkText: String? = null,
-    onSharedLinkConsumed: () -> Unit = {}
+    onSharedLinkConsumed: () -> Unit = {},
+    openBatchQueueRequested: Boolean = false,
+    onOpenBatchQueueConsumed: () -> Unit = {}
 ) {
     val appContext = LocalContext.current
     val auth = remember { Firebase.auth }
@@ -239,6 +241,8 @@ fun AiClipperApp(
                 userDisplayName = displayName,
                 sharedLinkText = sharedLinkText,
                 onSharedLinkConsumed = onSharedLinkConsumed,
+                openBatchQueueRequested = openBatchQueueRequested,
+                onOpenBatchQueueConsumed = onOpenBatchQueueConsumed,
                 onSignOutComplete = {
                     LocalGoogleSessionStore.clear(appContext)
                     localGoogleSession = null
@@ -254,6 +258,8 @@ private fun AuthenticatedAiClipperContent(
     userDisplayName: String,
     sharedLinkText: String?,
     onSharedLinkConsumed: () -> Unit,
+    openBatchQueueRequested: Boolean,
+    onOpenBatchQueueConsumed: () -> Unit,
     onSignOutComplete: () -> Unit,
     viewModel: ClipperViewModel
 ) {
@@ -278,6 +284,7 @@ private fun AuthenticatedAiClipperContent(
     val isRenderQueueRunning by viewModel.isRenderQueueRunning.collectAsStateWithLifecycle()
     val undoHistoryState by viewModel.undoHistoryState.collectAsStateWithLifecycle()
     val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
+    val cloudUpdateState by viewModel.cloudUpdateState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var lastCompletedExport by remember { mutableStateOf<ExportedClip?>(null) }
@@ -291,6 +298,15 @@ private fun AuthenticatedAiClipperContent(
             onSharedLinkConsumed()
             navController.navigate(ROUTE_STUDIO) {
                 popUpTo(0) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
+
+    LaunchedEffect(openBatchQueueRequested) {
+        if (openBatchQueueRequested) {
+            onOpenBatchQueueConsumed()
+            navController.navigate(ROUTE_BATCH_QUEUE) {
                 launchSingleTop = true
             }
         }
@@ -534,6 +550,7 @@ private fun AuthenticatedAiClipperContent(
                                         }
                                     },
                                     onVideoPicked = viewModel::onVideoSelected,
+                                    onMediaResolved = viewModel::updateSelectedVideoMediaInfo,
                                     onEnqueueMultipleVideos = { uris ->
                                         viewModel.enqueueGalleryVideos(uris)
                                         navController.navigate(ROUTE_BATCH_QUEUE) {
@@ -594,6 +611,17 @@ private fun AuthenticatedAiClipperContent(
                                     },
                                     userDisplayName = userDisplayName,
                                     cloudSyncState = cloudSyncState,
+                                    cloudUpdateState = cloudUpdateState,
+                                    onSyncCloudNow = { viewModel.triggerCloudAutoUpdate(silent = false) },
+                                    onToggleAutoCloudUpdate = viewModel::setCloudAutoUpdateEnabled,
+                                    onUpdateCloudFeedUrl = viewModel::updateCloudManifestUrlAndSync,
+                                    onCheckPlayStoreUpdate = {
+                                        runCatching {
+                                            context.startActivity(viewModel.buildPlayStoreUpdateIntent())
+                                        }.onFailure {
+                                            viewModel.postStatusMessage("Pembaruan aplikasi otomatis tersedia melalui Google Play Store.")
+                                        }
+                                    },
                                     onSignOut = {
                                         signOut(
                                             context = context,
@@ -623,6 +651,7 @@ private fun AuthenticatedAiClipperContent(
                                     queueItems = batchQueue,
                                     config = batchConfig,
                                     isBatchRunning = isBatchRunning,
+                                    isCloudSyncConnected = cloudSyncState is com.example.ui.state.CloudSyncUiState.Synced,
                                     exportRenderJobs = exportRenderQueue,
                                     isRenderQueueRunning = isRenderQueueRunning,
                                     onCancelExportJob = viewModel::cancelExportRenderJob,
@@ -646,6 +675,9 @@ private fun AuthenticatedAiClipperContent(
                                     onUpdateFilter = viewModel::updateBatchFilter,
                                     onUpdateAutoExport = viewModel::updateBatchAutoExport,
                                     onUpdateWatermark = viewModel::updateBatchWatermark,
+                                    onUpdateExecutionMode = viewModel::updateBatchExecutionMode,
+                                    onUpdateNotifyOnCompletion = viewModel::updateBatchNotifyOnCompletion,
+                                    onSaveRemoteBackendEndpoint = viewModel::updateBatchBackendEndpoint,
                                     onStartBatch = viewModel::startBatchProcessing,
                                     onCancelBatch = viewModel::cancelBatchProcessing,
                                     onRetryItem = viewModel::retryBatchItem,

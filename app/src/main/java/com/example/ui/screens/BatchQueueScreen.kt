@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -36,10 +38,15 @@ import androidx.compose.material.icons.filled.AddLink
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.QueuePlayNext
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -78,6 +85,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -85,6 +93,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.model.BatchExecutionMode
 import com.example.domain.model.BatchItemStatus
 import com.example.domain.model.BatchQueueConfig
 import com.example.domain.model.BatchQueueItem
@@ -92,6 +101,7 @@ import com.example.domain.model.ExportJobStatus
 import com.example.domain.model.ExportRenderJob
 import com.example.domain.model.TargetPlatform
 import com.example.domain.model.VideoFilterPreset
+import com.example.notifications.BatchCompletionNotifier
 import com.example.ui.components.AiDemoNoticeBanner
 import com.example.ui.components.formatDurationShort
 import com.example.ui.theme.ActionButtonGradient
@@ -112,6 +122,7 @@ fun BatchQueueScreen(
     queueItems: List<BatchQueueItem>,
     config: BatchQueueConfig,
     isBatchRunning: Boolean,
+    isCloudSyncConnected: Boolean = false,
     exportRenderJobs: List<ExportRenderJob> = emptyList(),
     isRenderQueueRunning: Boolean = false,
     onCancelExportJob: (String) -> Unit = {},
@@ -126,6 +137,9 @@ fun BatchQueueScreen(
     onUpdateFilter: (VideoFilterPreset) -> Unit,
     onUpdateAutoExport: (Boolean) -> Unit,
     onUpdateWatermark: (Boolean) -> Unit = {},
+    onUpdateExecutionMode: (BatchExecutionMode) -> Unit = {},
+    onUpdateNotifyOnCompletion: (Boolean) -> Unit = {},
+    onSaveRemoteBackendEndpoint: (String) -> Boolean = { true },
     onStartBatch: () -> Unit,
     onCancelBatch: () -> Unit,
     onRetryItem: (String) -> Unit,
@@ -136,12 +150,41 @@ fun BatchQueueScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+    val context = LocalContext.current
 
     var selectedTab by rememberSaveable {
         mutableIntStateOf(if (exportRenderJobs.isEmpty() && queueItems.isNotEmpty()) 1 else 0)
     }
     var showLinksInput by remember { mutableStateOf(false) }
     var multiLinksText by remember { mutableStateOf("") }
+    var notificationPermissionGranted by remember {
+        mutableStateOf(BatchCompletionNotifier.isPermissionGranted(context))
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            notificationPermissionGranted = granted
+        }
+    )
+
+    val startBatchWithNotifyPromptLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            notificationPermissionGranted = granted
+            onStartBatch()
+        }
+    )
+
+    val multiDocumentPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+        onResult = { uris ->
+            if (uris.isNotEmpty()) {
+                onEnqueueGalleryVideos(uris)
+                selectedTab = 1
+            }
+        }
+    )
 
     val multiVideoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 15),
@@ -152,6 +195,20 @@ fun BatchQueueScreen(
             }
         }
     )
+
+    val launchMultiVideoPicker = {
+        runCatching {
+            multiVideoPicker.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+            )
+        }.onFailure {
+            runCatching { multiDocumentPicker.launch(arrayOf("video/*")) }
+        }
+    }
+
+    val launchMultiDocumentPicker = {
+        runCatching { multiDocumentPicker.launch(arrayOf("video/*")) }
+    }
 
     val completedCount = remember(queueItems) {
         queueItems.count { it.status == BatchItemStatus.COMPLETED }
@@ -340,14 +397,13 @@ fun BatchQueueScreen(
                             failedCount = failedCount,
                             overallProgress = overallProgress,
                             isBatchRunning = isBatchRunning,
+                            isCloudSyncConnected = isCloudSyncConnected,
+                            notificationPermissionGranted = notificationPermissionGranted,
                             showLinksInput = showLinksInput,
                             multiLinksText = multiLinksText,
                             config = config,
-                            onPickMultipleVideos = {
-                                multiVideoPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                )
-                            },
+                            onPickMultipleVideos = { launchMultiVideoPicker() },
+                            onPickMultipleDocuments = { launchMultiDocumentPicker() },
                             onToggleLinksInput = { showLinksInput = !showLinksInput },
                             onLinksTextChanged = { multiLinksText = it },
                             onSubmitLinks = {
@@ -359,7 +415,32 @@ fun BatchQueueScreen(
                             onUpdateFilter = onUpdateFilter,
                             onUpdateAutoExport = onUpdateAutoExport,
                             onUpdateWatermark = onUpdateWatermark,
-                            onStartBatch = onStartBatch,
+                            onUpdateExecutionMode = onUpdateExecutionMode,
+                            onUpdateNotifyOnCompletion = { enabled ->
+                                onUpdateNotifyOnCompletion(enabled)
+                                if (enabled &&
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !notificationPermissionGranted
+                                ) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
+                            onRequestNotificationPermission = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
+                            onSaveRemoteBackendEndpoint = onSaveRemoteBackendEndpoint,
+                            onStartBatch = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    config.notifyOnCompletion &&
+                                    !notificationPermissionGranted
+                                ) {
+                                    startBatchWithNotifyPromptLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    onStartBatch()
+                                }
+                            },
                             onCancelBatch = onCancelBatch
                         )
                     }
@@ -371,11 +452,8 @@ fun BatchQueueScreen(
                     if (queueItems.isEmpty()) {
                         item {
                             EmptyBatchQueueCard(
-                                onPickMultipleVideos = {
-                                    multiVideoPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                    )
-                                }
+                                onPickMultipleVideos = { launchMultiVideoPicker() },
+                                onPickMultipleDocuments = { launchMultiDocumentPicker() }
                             )
                         }
                     } else {
@@ -404,10 +482,13 @@ private fun BatchQueueControlsCard(
     failedCount: Int,
     overallProgress: Float,
     isBatchRunning: Boolean,
+    isCloudSyncConnected: Boolean,
+    notificationPermissionGranted: Boolean,
     showLinksInput: Boolean,
     multiLinksText: String,
     config: BatchQueueConfig,
     onPickMultipleVideos: () -> Unit,
+    onPickMultipleDocuments: () -> Unit,
     onToggleLinksInput: () -> Unit,
     onLinksTextChanged: (String) -> Unit,
     onSubmitLinks: () -> Unit,
@@ -415,6 +496,10 @@ private fun BatchQueueControlsCard(
     onUpdateFilter: (VideoFilterPreset) -> Unit,
     onUpdateAutoExport: (Boolean) -> Unit,
     onUpdateWatermark: (Boolean) -> Unit,
+    onUpdateExecutionMode: (BatchExecutionMode) -> Unit,
+    onUpdateNotifyOnCompletion: (Boolean) -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onSaveRemoteBackendEndpoint: (String) -> Boolean,
     onStartBatch: () -> Unit,
     onCancelBatch: () -> Unit
 ) {
@@ -423,6 +508,12 @@ private fun BatchQueueControlsCard(
         animationSpec = tween(durationMillis = 300),
         label = "batchOverallProgress"
     )
+    var endpointDraft by remember(config.remoteBackendEndpoint) {
+        mutableStateOf(config.remoteBackendEndpoint)
+    }
+    var showWebhookConfig by remember(config.executionMode) {
+        mutableStateOf(config.executionMode == BatchExecutionMode.BACKEND_WEBHOOK)
+    }
 
     Card(
         shape = RoundedCornerShape(20.dp),
@@ -433,7 +524,7 @@ private fun BatchQueueControlsCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Queue Stats Header
+            // Queue Stats Header + Cloud Sync Badge
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -441,17 +532,20 @@ private fun BatchQueueControlsCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.QueuePlayNext,
+                        imageVector = if (isCloudSyncConnected) Icons.Filled.CloudDone else Icons.Filled.CloudUpload,
                         contentDescription = null,
-                        tint = FuturisticCyan
+                        tint = if (isCloudSyncConnected) StudioEmerald else FuturisticCyan
                     )
                     Text(
-                        text = "Ringkasan Antrean ($totalCount Video)",
+                        text = "${stringResource(R.string.batch_cloud_section_title)} ($totalCount)",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -460,6 +554,28 @@ private fun BatchQueueControlsCard(
                     style = MonoTimecodeStyle,
                     color = FuturisticCyan
                 )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QueueStatChip(
+                    text = if (isCloudSyncConnected) {
+                        stringResource(R.string.batch_cloud_sync_badge)
+                    } else {
+                        stringResource(R.string.batch_cloud_local_badge)
+                    },
+                    color = if (isCloudSyncConnected) StudioEmerald else FuturisticCyan
+                )
+                if (config.notifyOnCompletion && notificationPermissionGranted) {
+                    QueueStatChip(
+                        text = stringResource(R.string.batch_cloud_notify_granted),
+                        color = NeonPurple
+                    )
+                }
             }
 
             if (totalCount > 0) {
@@ -543,6 +659,29 @@ private fun BatchQueueControlsCard(
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                     )
                 }
+            }
+
+            OutlinedButton(
+                onClick = onPickMultipleDocuments,
+                border = BorderStroke(1.dp, CosmicOutline),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("batch_pick_documents_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.FolderOpen,
+                    contentDescription = null,
+                    tint = FuturisticCyan,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Pilih Banyak File / Folder (Downloads)",
+                    color = FuturisticCyan,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                )
             }
 
             AnimatedVisibility(visible = showLinksInput) {
@@ -692,6 +831,172 @@ private fun BatchQueueControlsCard(
                 )
             }
 
+            // Cloud Backend Execution Mode & Completion Notification Controls
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = CosmicSurfaceElevated.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, CosmicOutline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BatchExecutionMode.entries.forEach { mode ->
+                            val selected = config.executionMode == mode
+                            val labelRes = if (mode == BatchExecutionMode.CLOUD_AI_PIPELINE) {
+                                R.string.batch_cloud_mode_gemini
+                            } else {
+                                R.string.batch_cloud_mode_webhook
+                            }
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    onUpdateExecutionMode(mode)
+                                    showWebhookConfig = (mode == BatchExecutionMode.BACKEND_WEBHOOK)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (mode == BatchExecutionMode.CLOUD_AI_PIPELINE) {
+                                            Icons.Filled.AutoAwesome
+                                        } else {
+                                            Icons.Filled.Hub
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(labelRes),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = FuturisticCyan.copy(alpha = 0.24f),
+                                    selectedLabelColor = Color.White,
+                                    selectedLeadingIconColor = FuturisticCyan
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("batch_mode_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = showWebhookConfig || config.executionMode == BatchExecutionMode.BACKEND_WEBHOOK) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = endpointDraft,
+                                onValueChange = { endpointDraft = it },
+                                label = { Text(stringResource(R.string.batch_cloud_backend_endpoint_label)) },
+                                placeholder = { Text(stringResource(R.string.batch_cloud_backend_endpoint_hint)) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("batch_backend_endpoint_input")
+                            )
+                            OutlinedButton(
+                                onClick = { onSaveRemoteBackendEndpoint(endpointDraft) },
+                                border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("batch_save_backend_endpoint_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CloudUpload,
+                                    contentDescription = null,
+                                    tint = FuturisticCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.batch_cloud_backend_save),
+                                    color = FuturisticCyan,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (config.notifyOnCompletion) {
+                                    Icons.Filled.NotificationsActive
+                                } else {
+                                    Icons.Filled.NotificationsOff
+                                },
+                                contentDescription = null,
+                                tint = if (config.notifyOnCompletion) FuturisticCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.batch_cloud_notify_toggle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White
+                            )
+                        }
+                        Switch(
+                            checked = config.notifyOnCompletion,
+                            onCheckedChange = onUpdateNotifyOnCompletion,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = FuturisticCyan
+                            ),
+                            modifier = Modifier.testTag("batch_notify_switch")
+                        )
+                    }
+
+                    if (BatchCompletionNotifier.requiresRuntimePermission() &&
+                        config.notifyOnCompletion &&
+                        !notificationPermissionGranted
+                    ) {
+                        OutlinedButton(
+                            onClick = onRequestNotificationPermission,
+                            border = BorderStroke(1.dp, StudioAmber.copy(alpha = 0.8f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("batch_grant_notify_permission_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsActive,
+                                contentDescription = null,
+                                tint = StudioAmber,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.batch_cloud_notify_grant_cta),
+                                color = StudioAmber,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
             // Start / Stop Batch CTA
             if (isBatchRunning) {
                 Button(
@@ -746,16 +1051,16 @@ private fun BatchQueueControlsCard(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.PlayArrow,
+                                imageVector = Icons.Filled.CloudUpload,
                                 contentDescription = null,
                                 tint = if (enabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
                                 text = if (pendingCount > 0) {
-                                    "${stringResource(R.string.batch_queue_start_all)} ($pendingCount)"
+                                    "${stringResource(R.string.batch_cloud_start_all)} ($pendingCount)"
                                 } else {
-                                    stringResource(R.string.batch_queue_start_all)
+                                    stringResource(R.string.batch_cloud_start_all)
                                 },
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = if (enabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
@@ -795,6 +1100,7 @@ private fun BatchQueueItemCard(
 ) {
     val statusColor = when (item.status) {
         BatchItemStatus.QUEUED -> StudioAmber
+        BatchItemStatus.UPLOADING_CLOUD,
         BatchItemStatus.INSPECTING,
         BatchItemStatus.ANALYZING -> FuturisticCyan
         BatchItemStatus.RENDERING -> NeonPurple
@@ -839,6 +1145,12 @@ private fun BatchQueueItemCard(
                     when (item.status) {
                         BatchItemStatus.COMPLETED -> Icon(
                             imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = item.status.label,
+                            tint = statusColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        BatchItemStatus.UPLOADING_CLOUD -> Icon(
+                            imageVector = Icons.Filled.CloudUpload,
                             contentDescription = item.status.label,
                             tint = statusColor,
                             modifier = Modifier.size(20.dp)
@@ -938,6 +1250,34 @@ private fun BatchQueueItemCard(
                         .clip(RoundedCornerShape(4.dp))
                         .testTag("batch_item_progress_${item.id}")
                 )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    QueueStatChip(
+                        text = item.executionMode.label,
+                        color = if (item.executionMode == BatchExecutionMode.BACKEND_WEBHOOK) NeonPurple else FuturisticCyan
+                    )
+                    if (item.cloudSynced) {
+                        QueueStatChip("Tersinkron Cloud", StudioEmerald)
+                    }
+                    if (item.notificationSent) {
+                        QueueStatChip("Notifikasi Terkirim", StudioEmerald)
+                    }
+                }
+
+                if (!item.cloudPayloadSummary.isNullOrBlank()) {
+                    Text(
+                        text = item.cloudPayloadSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             // Item Actions when completed or failed
@@ -1023,7 +1363,8 @@ private fun BatchQueueItemCard(
 
 @Composable
 private fun EmptyBatchQueueCard(
-    onPickMultipleVideos: () -> Unit
+    onPickMultipleVideos: () -> Unit,
+    onPickMultipleDocuments: () -> Unit = {}
 ) {
     Card(
         shape = RoundedCornerShape(20.dp),
@@ -1065,12 +1406,42 @@ private fun EmptyBatchQueueCard(
             )
             TextButton(
                 onClick = onPickMultipleVideos,
-                modifier = Modifier.minimumInteractiveComponentSize()
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("batch_empty_pick_videos_button")
             ) {
+                Icon(
+                    imageVector = Icons.Filled.VideoLibrary,
+                    contentDescription = null,
+                    tint = FuturisticCyan,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = stringResource(R.string.batch_queue_pick_multiple),
                     color = FuturisticCyan,
                     fontWeight = FontWeight.Bold
+                )
+            }
+            OutlinedButton(
+                onClick = onPickMultipleDocuments,
+                border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("batch_empty_pick_documents_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.FolderOpen,
+                    contentDescription = null,
+                    tint = FuturisticCyan,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Pilih Banyak File / Folder (Downloads)",
+                    color = FuturisticCyan,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
         }

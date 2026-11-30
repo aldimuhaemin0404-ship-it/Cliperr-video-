@@ -2,6 +2,8 @@ package com.example.data.firebase
 
 import android.content.Context
 import com.example.R
+import com.example.domain.model.BatchItemStatus
+import com.example.domain.model.BatchQueueItem
 import com.example.domain.model.ClipProject
 import com.example.domain.model.ClipSegment
 import com.example.domain.model.ExportedClip
@@ -38,6 +40,7 @@ class FirestoreClipRepository(
     fun projectDocId(localProjectId: Long): String = "proj_$localProjectId"
     fun segmentDocId(localSegmentId: Long): String = "seg_$localSegmentId"
     fun exportDocId(localExportId: Long): String = "exp_$localExportId"
+    fun batchJobDocId(rawJobId: String): String = sanitizeSafeBatchId(rawJobId)
 
     private suspend fun commitChunkedBatches(
         operations: List<(com.google.firebase.firestore.WriteBatch) -> Unit>
@@ -149,6 +152,31 @@ class FirestoreClipRepository(
             .map { snapshot ->
                 snapshot.toObjects(
                     CloudExportedClip::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val toLog = firestoreError ?: (error as? Exception)
+                if (toLog != null && auth.currentUser?.uid == userId) {
+                    handleFirestoreError(toLog, OperationType.LIST, path)
+                }
+                throw error
+            }
+    }
+
+    fun observeCloudBatchJobs(userId: String): Flow<List<CloudBatchJob>> {
+        val path = "users/$userId/batchJobs"
+        return db.collection("users")
+            .document(userId)
+            .collection("batchJobs")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    CloudBatchJob::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
             }
@@ -338,6 +366,99 @@ class FirestoreClipRepository(
                 .collection("exports").document(exportDocId(localExportId))
             docPath = expRef.path
             expRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertBatchJob(item: BatchQueueItem): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/batchJobs"
+        return try {
+            val uid = requireUserId()
+            val safeJobId = batchJobDocId(item.id)
+            val jobRef = db.collection("users").document(uid)
+                .collection("batchJobs").document(safeJobId)
+            docPath = jobRef.path
+
+            val snapshot = jobRef.get().await()
+            if (!snapshot.exists()) {
+                jobRef.set(item.toFirestoreCreateMap(uid)).await()
+            } else {
+                val existingStatus = snapshot.getString("status")
+                when {
+                    existingStatus == BatchItemStatus.COMPLETED.name && item.status == BatchItemStatus.COMPLETED -> {
+                        if (item.notificationSent && snapshot.getBoolean("notificationSent") != true) {
+                            jobRef.update(
+                                mapOf(
+                                    "notificationSent" to true,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
+                    (existingStatus == BatchItemStatus.FAILED.name || existingStatus == BatchItemStatus.CANCELLED.name) &&
+                        item.status == BatchItemStatus.QUEUED -> {
+                        jobRef.update(item.toFirestoreRetryUpdateMap()).await()
+                    }
+                    existingStatus in setOf(
+                        BatchItemStatus.QUEUED.name,
+                        BatchItemStatus.UPLOADING_CLOUD.name,
+                        BatchItemStatus.INSPECTING.name,
+                        BatchItemStatus.ANALYZING.name,
+                        BatchItemStatus.RENDERING.name
+                    ) -> {
+                        jobRef.update(item.toFirestoreUpdateMap()).await()
+                    }
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markBatchJobNotificationSent(rawJobId: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/batchJobs"
+        return try {
+            val uid = requireUserId()
+            val safeJobId = batchJobDocId(rawJobId)
+            val jobRef = db.collection("users").document(uid)
+                .collection("batchJobs").document(safeJobId)
+            docPath = jobRef.path
+            val snapshot = jobRef.get().await()
+            if (snapshot.exists() && snapshot.getBoolean("notificationSent") != true) {
+                jobRef.update(
+                    mapOf(
+                        "notificationSent" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteBatchJob(rawJobId: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/batchJobs"
+        return try {
+            val uid = requireUserId()
+            val safeJobId = batchJobDocId(rawJobId)
+            val jobRef = db.collection("users").document(uid)
+                .collection("batchJobs").document(safeJobId)
+            docPath = jobRef.path
+            jobRef.delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

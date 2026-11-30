@@ -245,4 +245,39 @@ class ClipperLogicUnitTest {
         assertFalse(resolver.isLikelyPlayableVideoUrl("https://www.youtube.com/embed/dQw4w9WgXcQ"))
         assertFalse(resolver.isLikelyPlayableVideoUrl("https://example.com/watch.html"))
     }
+
+    @Test
+    fun popularVideosCatalogCloudMergeFiltersUnsafeUrls() {
+        val merged = com.example.data.network.PopularVideosCatalog.updateCloudCatalog(
+            listOf(
+                com.example.domain.model.PopularVideoItem(
+                    id = "cloud_valid",
+                    title = "Klip Cloud Terbaru",
+                    author = "@CloudHub",
+                    viewsLabel = "500K • Baru",
+                    durationMs = 20_000L,
+                    width = 1080,
+                    height = 1920,
+                    platform = SocialSourcePlatform.DIRECT_LINK,
+                    streamUrl = "https://cdn.example.com/cloud_video.mp4",
+                    thumbnailUrl = "https://cdn.example.com/cloud_thumb.jpg"
+                ),
+                com.example.domain.model.PopularVideoItem(
+                    id = "cloud_unsafe",
+                    title = "Unsafe Localhost",
+                    author = "@Bad",
+                    viewsLabel = "0",
+                    durationMs = 10_000L,
+                    width = 720,
+                    height = 1280,
+                    platform = SocialSourcePlatform.DIRECT_LINK,
+                    streamUrl = "http://127.0.0.1/secret.mp4",
+                    thumbnailUrl = ""
+                )
+            )
+        )
+        assertTrue(merged.any { it.id == "cloud_valid" })
+        assertFalse(merged.any { it.id == "cloud_unsafe" })
+        assertTrue(merged.size >= com.example.data.network.PopularVideosCatalog.defaultItems.size + 1)
+    }
 }

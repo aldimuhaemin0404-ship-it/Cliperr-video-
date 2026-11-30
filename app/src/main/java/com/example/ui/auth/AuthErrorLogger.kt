@@ -55,6 +55,7 @@ enum class AuthFailureCategory(val label: String) {
     FIREBASE_TOKEN_EXPIRED("Sesi Token Kedaluwarsa"),
     NETWORK_UNAVAILABLE("Kendala Koneksi Jaringan"),
     PLAY_SERVICES_UNAVAILABLE("Google Play Services Tidak Tersedia"),
+    APP_CHECK_INVALID("Token Firebase App Check Tidak Valid"),
     CANCELLED("Dibatalkan Pengguna"),
     UNKNOWN_CAUSE("Kendala Autentikasi Lainnya")
 }
@@ -269,6 +270,19 @@ object AuthErrorLogger {
                         reason = "Google Cloud API Key pada proyek Firebase menolak permintaan dari aplikasi ($sanitizedRawMsg).",
                         recoveryHint = "Periksa pembatasan Android API Key & SHA-1 proyek Firebase atau masuk lewat Mode Studio Lokal.",
                         technicalSummary = buildTechnicalSummary(stage, "API_KEY_RESTRICTED", exceptionChainSummary, sanitizedRawMsg)
+                    )
+
+                    upperRaw.contains("APP CHECK") ||
+                        upperRaw.contains("APP_CHECK") ||
+                        upperRaw.contains("ATTESTATION") -> AuthFailureDetail(
+                        stage = stage,
+                        category = AuthFailureCategory.APP_CHECK_INVALID,
+                        authCode = "FIREBASE_APP_CHECK_TOKEN_INVALID",
+                        exceptionClass = primaryEx::class.java.simpleName,
+                        headline = "Token Firebase App Check Tidak Valid",
+                        reason = "Server Firebase menolak token verifikasi perangkat App Check ($sanitizedRawMsg).",
+                        recoveryHint = "Aktifkan Firebase App Check & AI Logic di backend proyek, lalu luncurkan ulang aplikasi agar token debug tersinkron.",
+                        technicalSummary = buildTechnicalSummary(stage, "FIREBASE_APP_CHECK_TOKEN_INVALID", exceptionChainSummary, sanitizedRawMsg)
                     )
 
                     detectedPlayCode != null -> classifyPlayServicesStatusCode(

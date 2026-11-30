@@ -10,17 +10,24 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.transformer.Transformer
 import com.example.data.ai.AiClipperRepository
 import com.example.data.ai.FirebaseAiClipperRepository
+import com.example.data.cloud.BackendDispatchOutcome
+import com.example.data.cloud.BatchQueueLocalStore
+import com.example.data.cloud.CloudAutoUpdateRepository
+import com.example.data.cloud.CloudBatchBackendClient
 import com.example.data.firebase.CloudClipProject
 import com.example.data.firebase.FirestoreClipRepository
 import com.example.data.local.AppDatabase
 import com.example.data.local.ClipProjectRepository
 import com.example.data.network.SocialLinkResolver
 import com.example.data.network.UrlSecurityValidator
+import com.example.domain.model.CloudAutoUpdateState
+import com.example.notifications.BatchCompletionNotifier
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.example.domain.model.AspectRatioPreset
 import com.example.domain.model.AudioAnalysisSummary
+import com.example.domain.model.BatchExecutionMode
 import com.example.domain.model.BatchItemStatus
 import com.example.domain.model.BatchQueueConfig
 import com.example.domain.model.BatchQueueItem
@@ -53,6 +60,7 @@ import com.example.media.SocialShareHelper
 import com.example.media.VideoMediaProcessor
 import com.example.ui.components.ShareSheetUiState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -70,6 +78,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
@@ -132,6 +141,16 @@ class ClipperViewModel(
     private val projectRepository = ClipProjectRepository(database.clipDao())
     private val mediaProcessor = VideoMediaProcessor(application)
     private val socialLinkResolver = SocialLinkResolver()
+    private val cloudAutoUpdateRepository = CloudAutoUpdateRepository(
+        context = application,
+        projectRepository = projectRepository,
+        firestoreRepository = firestoreRepository
+    )
+    private val batchQueueLocalStore = BatchQueueLocalStore(application)
+    private val cloudBatchBackendClient = CloudBatchBackendClient()
+    private val batchSessionKey: String = currentUserId ?: "local_studio"
+    private val notifiedCompletedJobIds = mutableSetOf<String>()
+    val cloudUpdateState: StateFlow<CloudAutoUpdateState> = cloudAutoUpdateRepository.state
 
     private val _studioState = MutableStateFlow(StudioUiState())
     val studioState: StateFlow<StudioUiState> = _studioState.asStateFlow()
@@ -238,6 +257,12 @@ class ClipperViewModel(
         }
 
     init {
+        _batchConfig.value = batchQueueLocalStore.loadConfig(batchSessionKey)
+        val restoredQueue = batchQueueLocalStore.loadQueue(batchSessionKey)
+        if (restoredQueue.isNotEmpty()) {
+            _batchQueue.value = restoredQueue
+            restoredQueue.filter { it.notificationSent }.forEach { notifiedCompletedJobIds += it.id }
+        }
         viewModelScope.launch {
             projects.collect { list ->
                 if (_selectedProjectId.value == null && list.isNotEmpty()) {
@@ -248,13 +273,46 @@ class ClipperViewModel(
             }
         }
         startCloudSyncPipeline()
+        if (cloudAutoUpdateRepository.state.value.autoUpdateEnabled) {
+            triggerCloudAutoUpdate(silent = true)
+        }
     }
 
     fun ensureCloudSyncActive() {
         if (cloudSyncParentJob?.isActive != true) {
             startCloudSyncPipeline()
         }
+        if (cloudAutoUpdateRepository.state.value.autoUpdateEnabled) {
+            triggerCloudAutoUpdate(silent = true)
+        }
     }
+
+    fun triggerCloudAutoUpdate(silent: Boolean = false) {
+        viewModelScope.launch {
+            val result = cloudAutoUpdateRepository.syncFromCloud(forceFeedRefresh = !silent)
+            if (!silent) {
+                _statusBannerMessage.value = result.statusNote
+            }
+        }
+    }
+
+    fun setCloudAutoUpdateEnabled(enabled: Boolean) {
+        cloudAutoUpdateRepository.setAutoUpdateEnabled(enabled)
+        if (enabled) {
+            triggerCloudAutoUpdate(silent = true)
+        }
+    }
+
+    fun updateCloudManifestUrlAndSync(rawUrl: String) {
+        val valid = cloudAutoUpdateRepository.setCustomFeedUrl(rawUrl)
+        if (!valid) {
+            _statusBannerMessage.value = "URL feed cloud harus memakai HTTPS publik yang valid."
+            return
+        }
+        triggerCloudAutoUpdate(silent = false)
+    }
+
+    fun buildPlayStoreUpdateIntent(): Intent = cloudAutoUpdateRepository.buildPlayStoreIntent()
 
     private fun startCloudSyncPipeline() {
         val uid = currentUserId ?: return
@@ -299,6 +357,37 @@ class ClipperViewModel(
             }.onFailure { err ->
                 if (err is CancellationException) throw err
                 Log.w(TAG, "Cloud export restore error", err)
+            }
+        }
+        viewModelScope.launch(syncJob) {
+            runCatching {
+                _batchQueue.value.filter { !it.cloudSynced }.forEach { pending ->
+                    val result = repo.upsertBatchJob(pending)
+                    if (result.isSuccess) {
+                        _batchQueue.update { list ->
+                            list.map { if (it.id == pending.id) it.copy(cloudSynced = true) else it }
+                        }
+                    }
+                }
+                repo.observeCloudBatchJobs(uid).collect { cloudJobs ->
+                    val domainCloudJobs = cloudJobs.map { it.toDomain() }
+                    val merged = mergeCloudBatchJobs(_batchQueue.value, domainCloudJobs)
+                    _batchQueue.value = merged
+                    batchQueueLocalStore.saveQueue(batchSessionKey, merged)
+
+                    domainCloudJobs
+                        .filter {
+                            it.status == BatchItemStatus.COMPLETED &&
+                                !it.notificationSent &&
+                                it.id !in notifiedCompletedJobIds
+                        }
+                        .forEach { completedCloudJob ->
+                            notifyBatchJobCompletion(completedCloudJob, fromRemoteBackend = true)
+                        }
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.w(TAG, "Cloud batchJobs observer note", err)
             }
         }
     }
@@ -964,6 +1053,7 @@ class ClipperViewModel(
                         isLoadingVideo = false
                     )
                 }
+                _statusBannerMessage.value = "Video \"${mergedMeta.title}\" dimuat ke Studio."
 
                 if (cachedThumbs.isEmpty()) {
                     studioThumbnailJob = viewModelScope.launch {
@@ -988,8 +1078,75 @@ class ClipperViewModel(
                 _studioState.update {
                     it.copy(
                         isLoadingVideo = false,
-                        errorMessage = "Format video ini belum didukung. Silakan pilih file video MP4/MOV lain dari galeri."
+                        errorMessage = "File video tidak dapat dibaca atau izin dokumen telah berakhir. Pilih ulang file video MP4/MOV/MKV melalui Galeri atau Pilih File / Folder."
                     )
+                }
+            }
+        }
+    }
+
+    fun updateSelectedVideoMediaInfo(
+        uriString: String,
+        durationMs: Long,
+        width: Int,
+        height: Int
+    ) {
+        var resolvedDurationForThumbs: Long? = null
+        var shouldExtractThumbs = false
+        _studioState.update { state ->
+            val current = state.selectedVideo ?: return@update state
+            if (current.uriString != uriString) return@update state
+
+            val newDuration = if (durationMs > 1_000L && current.durationMs != durationMs) {
+                durationMs
+            } else {
+                current.durationMs
+            }
+            val newWidth = if (width > 0 && current.width != width) width else current.width
+            val newHeight = if (height > 0 && current.height != height) height else current.height
+
+            if (newDuration == current.durationMs && newWidth == current.width && newHeight == current.height) {
+                return@update state
+            }
+
+            if (state.filmstripThumbnails.isEmpty() && newDuration > 1_000L) {
+                resolvedDurationForThumbs = newDuration
+                shouldExtractThumbs = true
+            }
+
+            val updatedStart = state.trimStartMs.coerceIn(0L, (newDuration - 1_000L).coerceAtLeast(0L))
+            val updatedEnd = if (state.trimEndMs <= 1_000L || state.trimEndMs > newDuration || state.trimEndMs == 30_000L) {
+                minOf(newDuration, state.selectedPlatform.maxRecommendedSec * 1000L)
+                    .coerceAtLeast(minOf(newDuration, updatedStart + 1_000L))
+            } else {
+                state.trimEndMs.coerceIn((updatedStart + 1_000L).coerceAtMost(newDuration), newDuration)
+            }
+
+            state.copy(
+                selectedVideo = current.copy(
+                    durationMs = newDuration,
+                    width = newWidth,
+                    height = newHeight
+                ),
+                trimStartMs = updatedStart,
+                trimEndMs = updatedEnd
+            )
+        }
+
+        val thumbDuration = resolvedDurationForThumbs
+        if (shouldExtractThumbs && thumbDuration != null && studioThumbnailJob?.isActive != true) {
+            studioThumbnailJob = viewModelScope.launch {
+                val thumbs = runCatching {
+                    mediaProcessor.extractThumbnails(Uri.parse(uriString), thumbDuration, count = 8)
+                }.getOrDefault(emptyList())
+                if (thumbs.isNotEmpty()) {
+                    _studioState.update { state ->
+                        if (state.selectedVideo?.uriString == uriString && state.filmstripThumbnails.isEmpty()) {
+                            state.copy(filmstripThumbnails = thumbs)
+                        } else {
+                            state
+                        }
+                    }
                 }
             }
         }
@@ -1261,7 +1418,10 @@ class ClipperViewModel(
                 _studioState.update {
                     it.copy(
                         isSuggestingTimestamps = false,
-                        errorMessage = "Rekomendasi timestamp sedang disiapkan. Silakan ketuk tombol sekali lagi."
+                        errorMessage = sanitizeAiDiagnosticsMessage(
+                            e,
+                            "Rekomendasi timestamp AI sedang disiapkan. Silakan ketuk tombol sekali lagi."
+                        )
                     )
                 }
             }
@@ -1552,7 +1712,10 @@ class ClipperViewModel(
                 _studioState.update {
                     it.copy(
                         isAnalyzing = false,
-                        errorMessage = "Analisis AI membutuhkan koneksi stabil. Silakan ketuk Analisis & Buat Klip AI lagi."
+                        errorMessage = sanitizeAiDiagnosticsMessage(
+                            e,
+                            "Analisis AI membutuhkan koneksi stabil. Silakan ketuk Analisis & Buat Klip AI lagi."
+                        )
                     )
                 }
             }
@@ -1567,6 +1730,21 @@ class ClipperViewModel(
 
     fun selectProject(projectId: Long) {
         _selectedProjectId.value = projectId
+        viewModelScope.launch {
+            val project = projectRepository.getProject(projectId) ?: return@launch
+            if (project.hasPlayableStream) {
+                val isStale = withContext(Dispatchers.IO) {
+                    mediaProcessor.isDefinitelyStaleLocalUri(project.sourceUri)
+                }
+                if (isStale) {
+                    val downgraded = project.copy(hasPlayableStream = false)
+                    projectRepository.updateProject(downgraded)
+                    if (_editorState.value.project?.id == projectId) {
+                        _editorState.update { it.copy(project = downgraded) }
+                    }
+                }
+            }
+        }
     }
 
     fun deleteProject(projectId: Long) {
@@ -1627,8 +1805,22 @@ class ClipperViewModel(
                     }
                     return@launch
                 }
-                val sourceUri = Uri.parse(project.sourceUri)
-                val cachedThumbs = if (project.hasPlayableStream) {
+                val isStaleStream = if (project.hasPlayableStream) {
+                    withContext(Dispatchers.IO) {
+                        mediaProcessor.isDefinitelyStaleLocalUri(project.sourceUri)
+                    }
+                } else {
+                    false
+                }
+                val effectiveProject = if (project.hasPlayableStream && isStaleStream) {
+                    project.copy(hasPlayableStream = false).also { downgraded ->
+                        projectRepository.updateProject(downgraded)
+                    }
+                } else {
+                    project
+                }
+                val sourceUri = Uri.parse(effectiveProject.sourceUri)
+                val cachedThumbs = if (effectiveProject.hasPlayableStream) {
                     mediaProcessor.getCachedThumbnails(sourceUri, 8).orEmpty()
                 } else {
                     emptyList()
@@ -1636,19 +1828,19 @@ class ClipperViewModel(
 
                 // Langsung buka Editor tanpa memblokir UI oleh ekstraksi frame
                 _editorState.value = EditorUiState(
-                    project = project,
+                    project = effectiveProject,
                     segment = segment,
                     thumbnails = cachedThumbs,
                     isLoading = false,
                     isPlaceholderAi = segment.isPlaceholderAi
                 )
 
-                if (project.hasPlayableStream && cachedThumbs.isEmpty()) {
+                if (effectiveProject.hasPlayableStream && cachedThumbs.isEmpty()) {
                     editorThumbnailJob = viewModelScope.launch {
                         val thumbs = runCatching {
                             mediaProcessor.extractThumbnails(
                                 sourceUri,
-                                project.durationMs,
+                                effectiveProject.durationMs,
                                 count = 8
                             )
                         }.getOrDefault(emptyList())
@@ -2041,7 +2233,7 @@ class ClipperViewModel(
                 _editorState.update {
                     it.copy(
                         isAnalyzingAudio = false,
-                        errorMessage = "Analisis audio klip perlu dicoba ulang."
+                        errorMessage = sanitizeAiDiagnosticsMessage(e, "Analisis audio klip perlu dicoba ulang.")
                     )
                 }
             }
@@ -2122,7 +2314,7 @@ class ClipperViewModel(
                 _editorState.update {
                     it.copy(
                         isGeneratingHook = false,
-                        errorMessage = "Visual hook 3 detik perlu dibuat ulang."
+                        errorMessage = sanitizeAiDiagnosticsMessage(e, "Visual hook 3 detik perlu dibuat ulang.")
                     )
                 }
             }
@@ -2179,7 +2371,7 @@ class ClipperViewModel(
                 _editorState.update {
                     it.copy(
                         isRegeneratingCaption = false,
-                        errorMessage = "Pembaruan caption perlu dicoba ulang."
+                        errorMessage = sanitizeAiDiagnosticsMessage(e, "Pembaruan caption perlu dicoba ulang.")
                     )
                 }
             }
@@ -2260,7 +2452,7 @@ class ClipperViewModel(
                 _editorState.update {
                     it.copy(
                         isGeneratingSubtitles = false,
-                        errorMessage = "Pembuatan subtitle otomatis perlu dicoba ulang."
+                        errorMessage = sanitizeAiDiagnosticsMessage(e, "Pembuatan subtitle otomatis perlu dicoba ulang.")
                     )
                 }
             }
@@ -2578,23 +2770,68 @@ class ClipperViewModel(
 
     fun updateBatchPlatform(platform: TargetPlatform) {
         _batchConfig.update { it.copy(targetPlatform = platform) }
+        batchQueueLocalStore.saveConfig(batchSessionKey, _batchConfig.value)
     }
 
     fun updateBatchFilter(filter: VideoFilterPreset) {
         _batchConfig.update { it.copy(videoFilter = filter) }
+        batchQueueLocalStore.saveConfig(batchSessionKey, _batchConfig.value)
     }
 
     fun updateBatchAutoExport(enabled: Boolean) {
         _batchConfig.update { it.copy(autoExportTopClip = enabled) }
+        batchQueueLocalStore.saveConfig(batchSessionKey, _batchConfig.value)
     }
 
     fun updateBatchWatermark(include: Boolean) {
         _batchConfig.update { it.copy(includeWatermark = include) }
+        batchQueueLocalStore.saveConfig(batchSessionKey, _batchConfig.value)
+    }
+
+    fun updateBatchExecutionMode(mode: BatchExecutionMode) {
+        _batchConfig.update { it.copy(executionMode = mode) }
+        batchQueueLocalStore.saveConfig(batchSessionKey, _batchConfig.value)
+    }
+
+    fun updateBatchNotifyOnCompletion(enabled: Boolean) {
+        _batchConfig.update { it.copy(notifyOnCompletion = enabled) }
+        batchQueueLocalStore.saveConfig(batchSessionKey, _batchConfig.value)
+    }
+
+    fun updateBatchBackendEndpoint(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) {
+            _batchConfig.update {
+                it.copy(
+                    remoteBackendEndpoint = "",
+                    executionMode = BatchExecutionMode.CLOUD_AI_PIPELINE
+                )
+            }
+            batchQueueLocalStore.saveConfig(batchSessionKey, _batchConfig.value)
+            _statusBannerMessage.value = "Endpoint backend dikembalikan ke Cloud Gemini AI bawaan."
+            return true
+        }
+        val validated = UrlSecurityValidator.normalizeAndValidateExternalHttpUrl(trimmed)
+            ?.takeIf { it.lowercase().startsWith("https://") }
+        if (validated == null) {
+            _statusBannerMessage.value = "Masukkan URL endpoint backend HTTPS publik yang valid."
+            return false
+        }
+        _batchConfig.update {
+            it.copy(
+                remoteBackendEndpoint = validated,
+                executionMode = BatchExecutionMode.BACKEND_WEBHOOK
+            )
+        }
+        batchQueueLocalStore.saveConfig(batchSessionKey, _batchConfig.value)
+        _statusBannerMessage.value = "Endpoint backend HTTPS tersimpan untuk antrean cloud."
+        return true
     }
 
     fun enqueueGalleryVideos(uris: List<Uri>, startImmediately: Boolean = false) {
         if (uris.isEmpty()) return
         val cfg = _batchConfig.value
+        val validEndpoint = cfg.remoteBackendEndpoint.takeIf { it.isNotBlank() }
         val newItems = uris.map { uri ->
             runCatching {
                 getApplication<Application>().contentResolver.takePersistableUriPermission(
@@ -2603,18 +2840,27 @@ class ClipperViewModel(
                 )
             }
             BatchQueueItem(
-                id = UUID.randomUUID().toString(),
+                id = "job_${UUID.randomUUID().toString().replace("-", "").take(16)}",
                 sourceLabel = mediaProcessor.resolveDisplayName(uri),
                 sourceUri = uri.toString(),
                 isSocialLink = false,
+                executionMode = cfg.executionMode,
+                remoteBackendEndpoint = validEndpoint,
                 targetPlatform = cfg.targetPlatform,
                 videoFilter = cfg.videoFilter,
                 autoExportTopClip = cfg.autoExportTopClip,
-                includeWatermark = cfg.includeWatermark
+                includeWatermark = cfg.includeWatermark,
+                stageDetail = if (firestoreRepository != null) {
+                    "Siap diunggah ke antrean Cloud"
+                } else {
+                    "Siap diproses AI Studio"
+                }
             )
         }
         _batchQueue.update { it + newItems }
-        _statusBannerMessage.value = "${newItems.size} video ditambahkan ke antrean batch."
+        batchQueueLocalStore.saveQueue(batchSessionKey, _batchQueue.value)
+        syncBatchItemsToCloudAsync(newItems)
+        _statusBannerMessage.value = "${newItems.size} video ditambahkan ke antrean cloud."
         if (startImmediately) {
             startBatchProcessing()
         }
@@ -2630,20 +2876,30 @@ class ClipperViewModel(
             return
         }
         val cfg = _batchConfig.value
+        val validEndpoint = cfg.remoteBackendEndpoint.takeIf { it.isNotBlank() }
         val newItems = lines.map { link ->
             BatchQueueItem(
-                id = UUID.randomUUID().toString(),
+                id = "job_${UUID.randomUUID().toString().replace("-", "").take(16)}",
                 sourceLabel = link.removePrefix("https://").removePrefix("http://").take(42),
                 sourceUri = link,
                 isSocialLink = true,
+                executionMode = cfg.executionMode,
+                remoteBackendEndpoint = validEndpoint,
                 targetPlatform = cfg.targetPlatform,
                 videoFilter = cfg.videoFilter,
                 autoExportTopClip = cfg.autoExportTopClip,
-                includeWatermark = cfg.includeWatermark
+                includeWatermark = cfg.includeWatermark,
+                stageDetail = if (firestoreRepository != null) {
+                    "Siap diunggah ke antrean Cloud"
+                } else {
+                    "Siap diproses AI Studio"
+                }
             )
         }
         _batchQueue.update { it + newItems }
-        _statusBannerMessage.value = "${newItems.size} tautan ditambahkan ke antrean batch."
+        batchQueueLocalStore.saveQueue(batchSessionKey, _batchQueue.value)
+        syncBatchItemsToCloudAsync(newItems)
+        _statusBannerMessage.value = "${newItems.size} tautan ditambahkan ke antrean cloud."
         if (startImmediately) {
             startBatchProcessing()
         }
@@ -2652,25 +2908,34 @@ class ClipperViewModel(
     fun enqueuePopularVideo(item: PopularVideoItem) {
         val cfg = _batchConfig.value
         val queueItem = BatchQueueItem(
-            id = UUID.randomUUID().toString(),
+            id = "job_${UUID.randomUUID().toString().replace("-", "").take(16)}",
             sourceLabel = item.title,
             sourceUri = item.streamUrl,
             isSocialLink = true,
             durationMs = item.durationMs,
+            executionMode = cfg.executionMode,
+            remoteBackendEndpoint = cfg.remoteBackendEndpoint.takeIf { it.isNotBlank() },
             targetPlatform = cfg.targetPlatform,
             videoFilter = cfg.videoFilter,
             autoExportTopClip = cfg.autoExportTopClip,
-            includeWatermark = cfg.includeWatermark
+            includeWatermark = cfg.includeWatermark,
+            stageDetail = if (firestoreRepository != null) {
+                "Siap diunggah ke antrean Cloud"
+            } else {
+                "Siap diproses AI Studio"
+            }
         )
         _batchQueue.update { it + queueItem }
-        _statusBannerMessage.value = "\"${item.title}\" ditambahkan ke antrean batch."
+        batchQueueLocalStore.saveQueue(batchSessionKey, _batchQueue.value)
+        syncBatchItemsToCloudAsync(listOf(queueItem))
+        _statusBannerMessage.value = "\"${item.title}\" ditambahkan ke antrean cloud."
     }
 
     fun startBatchProcessing() {
         if (_isBatchRunning.value) return
         val hasPending = _batchQueue.value.any { it.status == BatchItemStatus.QUEUED }
         if (!hasPending) {
-            _statusBannerMessage.value = "Tidak ada item berstatus Menunggu dalam antrean."
+            _statusBannerMessage.value = "Tidak ada item berstatus Menunggu dalam antrean cloud."
             return
         }
 
@@ -2687,7 +2952,13 @@ class ClipperViewModel(
                     }
                 }
                 if (completedInRun > 0) {
-                    _statusBannerMessage.value = "Batch selesai: $completedInRun video berhasil diproses."
+                    _statusBannerMessage.value = "Antrean cloud selesai: $completedInRun video siap dibuka."
+                    if (completedInRun > 1 && _batchConfig.value.notifyOnCompletion) {
+                        BatchCompletionNotifier.notifyBatchRunFinished(
+                            context = getApplication(),
+                            completedCount = completedInRun
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 _batchQueue.update { list ->
@@ -2695,13 +2966,15 @@ class ClipperViewModel(
                         if (item.isActive) {
                             item.copy(
                                 status = BatchItemStatus.CANCELLED,
-                                stageDetail = "Dibatalkan oleh pengguna"
-                            )
+                                stageDetail = "Dihentikan oleh pengguna",
+                                updatedAtMs = System.currentTimeMillis()
+                            ).also { cancelled -> syncSingleBatchItemToCloudAsync(cancelled) }
                         } else {
                             item
                         }
                     }
                 }
+                batchQueueLocalStore.saveQueue(batchSessionKey, _batchQueue.value)
                 throw e
             } finally {
                 activeBatchTransformer = null
@@ -2712,18 +2985,41 @@ class ClipperViewModel(
 
     private suspend fun processSingleBatchItem(initialItem: BatchQueueItem): Boolean {
         val itemId = initialItem.id
-        fun updateItem(transform: (BatchQueueItem) -> BatchQueueItem) {
+        suspend fun updateAndSyncItem(
+            syncCloud: Boolean = true,
+            transform: (BatchQueueItem) -> BatchQueueItem
+        ): BatchQueueItem? {
+            var updatedItem: BatchQueueItem? = null
             _batchQueue.update { list ->
-                list.map { if (it.id == itemId) transform(it) else it }
+                list.map {
+                    if (it.id == itemId) {
+                        transform(it).copy(updatedAtMs = System.currentTimeMillis()).also { next ->
+                            updatedItem = next
+                        }
+                    } else {
+                        it
+                    }
+                }
             }
+            batchQueueLocalStore.saveQueue(batchSessionKey, _batchQueue.value)
+            val snapshot = updatedItem
+            if (syncCloud && snapshot != null && firestoreRepository != null) {
+                val res = firestoreRepository.upsertBatchJob(snapshot)
+                if (res.isSuccess && !snapshot.cloudSynced) {
+                    _batchQueue.update { list ->
+                        list.map { if (it.id == itemId) it.copy(cloudSynced = true) else it }
+                    }
+                }
+            }
+            return updatedItem
         }
 
         return try {
-            updateItem {
+            updateAndSyncItem {
                 it.copy(
-                    status = BatchItemStatus.INSPECTING,
-                    progressPercent = 10,
-                    stageDetail = "Memeriksa sumber & metadata video…",
+                    status = BatchItemStatus.UPLOADING_CLOUD,
+                    progressPercent = 12,
+                    stageDetail = "Mengunggah metadata & menyiapkan sumber video untuk Cloud…",
                     errorMessage = null
                 )
             }
@@ -2740,12 +3036,13 @@ class ClipperViewModel(
                     val finalDur = inspected?.durationMs?.takeIf { it > 1_000L } ?: resolved.durationMs
                     val finalW = inspected?.width?.takeIf { it > 0 } ?: resolved.width
                     val finalH = inspected?.height?.takeIf { it > 0 } ?: resolved.height
-                    updateItem {
+                    updateAndSyncItem(syncCloud = false) {
                         it.copy(
+                            status = BatchItemStatus.INSPECTING,
                             sourceLabel = resolved.title,
                             durationMs = finalDur,
                             progressPercent = 22,
-                            stageDetail = "Mengambil frame pratinjau…"
+                            stageDetail = "Mengambil frame pratinjau untuk upload cloud…"
                         )
                     }
                     thumbnails = runCatching {
@@ -2765,12 +3062,13 @@ class ClipperViewModel(
                         streamStatusNote = resolved.statusNote
                     )
                 } else {
-                    updateItem {
+                    updateAndSyncItem(syncCloud = false) {
                         it.copy(
+                            status = BatchItemStatus.INSPECTING,
                             sourceLabel = resolved.title,
                             durationMs = resolved.durationMs,
                             progressPercent = 24,
-                            stageDetail = "Metadata sosial berhasil diambil"
+                            stageDetail = "Metadata sosial berhasil diunggah ke antrean cloud"
                         )
                     }
                     thumbnails = emptyList()
@@ -2791,12 +3089,13 @@ class ClipperViewModel(
             } else {
                 val localUri = mediaProcessor.resolveDurableLocalUri(Uri.parse(initialItem.sourceUri))
                 val inspected = mediaProcessor.extractMetadata(localUri)
-                updateItem {
+                updateAndSyncItem(syncCloud = false) {
                     it.copy(
+                        status = BatchItemStatus.INSPECTING,
                         sourceLabel = inspected.title,
                         durationMs = inspected.durationMs,
                         progressPercent = 20,
-                        stageDetail = "Mengekstrak frame video…"
+                        stageDetail = "Mengekstrak keyframe video untuk upload cloud…"
                     )
                 }
                 thumbnails = runCatching {
@@ -2805,16 +3104,98 @@ class ClipperViewModel(
                 videoMeta = inspected
             }
 
-            updateItem {
+            val payloadSummary = "frames=${thumbnails.size};res=${videoMeta.width}x${videoMeta.height};durMs=${videoMeta.durationMs};platform=${initialItem.targetPlatform.name}"
+            updateAndSyncItem {
                 it.copy(
                     status = BatchItemStatus.ANALYZING,
-                    progressPercent = 35,
-                    stageDetail = "AI mendeteksi momen terbaik…"
+                    progressPercent = 36,
+                    cloudPayloadSummary = payloadSummary,
+                    stageDetail = if (initialItem.executionMode == BatchExecutionMode.BACKEND_WEBHOOK &&
+                        !initialItem.remoteBackendEndpoint.isNullOrBlank()
+                    ) {
+                        "Mengirim ke server backend & menjalankan analisis AI…"
+                    } else {
+                        "Analisis multimodal Gemini AI sedang berjalan di Cloud…"
+                    }
                 )
             }
-            delay(250L)
 
-            val aiResult = aiRepository.analyzeVideoForClips(
+            val configuredEndpoint = initialItem.remoteBackendEndpoint
+                ?: _batchConfig.value.remoteBackendEndpoint.takeIf { it.isNotBlank() }
+            var aiResult: com.example.domain.model.AiAnalysisResult? = null
+            var awaitingExternalBackendWebhook = false
+
+            if (initialItem.executionMode == BatchExecutionMode.BACKEND_WEBHOOK && !configuredEndpoint.isNullOrBlank()) {
+                when (
+                    val outcome = cloudBatchBackendClient.dispatchBackendAnalysis(
+                        endpointUrl = configuredEndpoint,
+                        userId = currentUserId,
+                        jobId = itemId,
+                        videoTitle = videoMeta.title,
+                        sourceUri = videoMeta.uriString,
+                        durationMs = videoMeta.durationMs,
+                        width = videoMeta.width,
+                        height = videoMeta.height,
+                        targetPlatform = initialItem.targetPlatform,
+                        sampleFrames = thumbnails
+                    )
+                ) {
+                    is BackendDispatchOutcome.Completed -> {
+                        aiResult = outcome.analysisResult
+                    }
+                    is BackendDispatchOutcome.AsyncAccepted -> {
+                        updateAndSyncItem {
+                            it.copy(
+                                status = BatchItemStatus.ANALYZING,
+                                progressPercent = 45,
+                                stageDetail = outcome.statusNote
+                            )
+                        }
+                        if (!outcome.pollUrl.isNullOrBlank()) {
+                            repeat(6) { attempt ->
+                                delay(2_000L)
+                                when (
+                                    val polled = cloudBatchBackendClient.pollBackendStatus(
+                                        pollUrl = outcome.pollUrl,
+                                        videoTitle = videoMeta.title,
+                                        durationMs = videoMeta.durationMs,
+                                        targetPlatform = initialItem.targetPlatform
+                                    )
+                                ) {
+                                    is BackendDispatchOutcome.Completed -> {
+                                        aiResult = polled.analysisResult
+                                        return@repeat
+                                    }
+                                    is BackendDispatchOutcome.AsyncAccepted -> {
+                                        updateAndSyncItem(syncCloud = false) {
+                                            it.copy(
+                                                progressPercent = (46 + attempt * 2).coerceAtMost(56),
+                                                stageDetail = polled.statusNote
+                                            )
+                                        }
+                                    }
+                                    is BackendDispatchOutcome.Unavailable -> {
+                                        return@repeat
+                                    }
+                                }
+                            }
+                        } else if (firestoreRepository != null) {
+                            awaitingExternalBackendWebhook = true
+                        }
+                    }
+                    is BackendDispatchOutcome.Unavailable -> {
+                        updateAndSyncItem(syncCloud = false) {
+                            it.copy(stageDetail = outcome.reason)
+                        }
+                    }
+                }
+            }
+
+            if (awaitingExternalBackendWebhook) {
+                return false
+            }
+
+            val finalAiResult = aiResult ?: aiRepository.analyzeVideoForClips(
                 projectId = 0L,
                 videoTitle = videoMeta.title,
                 durationMs = videoMeta.durationMs,
@@ -2825,10 +3206,10 @@ class ClipperViewModel(
                 sampleFrames = thumbnails
             )
 
-            updateItem {
+            updateAndSyncItem {
                 it.copy(
-                    progressPercent = 52,
-                    stageDetail = "Menyimpan ${aiResult.detectedClips.size} klip ke proyek…"
+                    progressPercent = 54,
+                    stageDetail = "Menyimpan ${finalAiResult.detectedClips.size} klip ke proyek & Cloud…"
                 )
             }
 
@@ -2844,11 +3225,11 @@ class ClipperViewModel(
                 authorName = videoMeta.authorName,
                 thumbnailUrl = videoMeta.thumbnailUrl,
                 hasPlayableStream = videoMeta.hasPlayableStream,
-                isPlaceholderAi = aiResult.isPlaceholderMode
+                isPlaceholderAi = finalAiResult.isPlaceholderMode
             )
 
             val savedProjectId = projectRepository.saveProjectWithSegments(project) { projectId ->
-                aiResult.detectedClips.map {
+                finalAiResult.detectedClips.map {
                     it.copy(
                         projectId = projectId,
                         videoFilter = initialItem.videoFilter,
@@ -2862,11 +3243,11 @@ class ClipperViewModel(
 
             var exportedId: Long? = null
             if (initialItem.autoExportTopClip && videoMeta.hasPlayableStream && topSegment != null) {
-                updateItem {
+                updateAndSyncItem {
                     it.copy(
                         status = BatchItemStatus.RENDERING,
-                        progressPercent = 58,
-                        stageDetail = "Merender klip #1 ke MP4…",
+                        progressPercent = 60,
+                        stageDetail = "Merender klip #1 ke MP4 & menyinkronkan ke Galeri…",
                         createdProjectId = savedProjectId,
                         generatedClipsCount = savedSegments.size
                     )
@@ -2875,12 +3256,18 @@ class ClipperViewModel(
                     sourceUri = Uri.parse(videoMeta.uriString),
                     segment = topSegment,
                     onProgress = { renderPct ->
-                        val mappedPct = 58 + ((renderPct / 100f) * 40f).toInt()
-                        updateItem {
-                            it.copy(
-                                progressPercent = mappedPct.coerceIn(58, 98),
-                                stageDetail = "Merender klip #1 ($renderPct%)…"
-                            )
+                        val mappedPct = 60 + ((renderPct / 100f) * 38f).toInt()
+                        _batchQueue.update { list ->
+                            list.map {
+                                if (it.id == itemId) {
+                                    it.copy(
+                                        progressPercent = mappedPct.coerceIn(60, 98),
+                                        stageDetail = "Merender klip #1 ($renderPct%)…"
+                                    )
+                                } else {
+                                    it
+                                }
+                            }
                         }
                     },
                     onTransformerCreated = { transformer ->
@@ -2893,68 +3280,188 @@ class ClipperViewModel(
                 firestoreRepository?.upsertExportedClip(exported.copy(id = exportedId), savedProj)
             }
 
-            updateItem {
+            val completedItem = updateAndSyncItem {
                 it.copy(
                     status = BatchItemStatus.COMPLETED,
                     progressPercent = 100,
                     stageDetail = if (exportedId != null) {
-                        "${savedSegments.size} klip dibuat & klip #1 tersimpan di Galeri"
+                        "${savedSegments.size} klip cloud dibuat & klip #1 tersimpan di Galeri"
                     } else if (!videoMeta.hasPlayableStream) {
-                        "${savedSegments.size} klip AI dibuat (tautkan file lokal untuk render MP4)"
+                        "${savedSegments.size} klip AI cloud dibuat (tautkan file lokal untuk render MP4)"
                     } else {
-                        "${savedSegments.size} klip terbaik siap diedit"
+                        "${savedSegments.size} klip terbaik cloud siap diedit"
                     },
                     createdProjectId = savedProjectId,
                     generatedClipsCount = savedSegments.size,
                     exportedClipId = exportedId
                 )
             }
+            if (completedItem != null) {
+                notifyBatchJobCompletion(completedItem, fromRemoteBackend = false)
+            }
             true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Batch item failed: ${initialItem.sourceLabel}", e)
+            Log.e(TAG, "Cloud batch item needs retry: ${initialItem.sourceLabel}", e)
             activeBatchTransformer = null
-            updateItem {
+            updateAndSyncItem {
                 it.copy(
                     status = BatchItemStatus.FAILED,
-                    stageDetail = "Perlu diproses ulang",
-                    errorMessage = "Video belum dapat diproses otomatis. Ketuk Coba Lagi."
+                    stageDetail = "Perlu diproses ulang di cloud",
+                    errorMessage = sanitizeAiDiagnosticsMessage(e, "Belum dapat diproses otomatis. Ketuk Coba Lagi.")
                 )
             }
             false
         }
     }
 
+    private fun sanitizeAiDiagnosticsMessage(throwable: Throwable, fallback: String): String {
+        val raw = generateSequence(throwable) { it.cause }
+            .mapNotNull { it.message?.takeIf { msg -> msg.isNotBlank() } }
+            .firstOrNull()
+            .orEmpty()
+            .trim()
+        if (raw.isBlank()) return fallback
+        val upper = raw.uppercase()
+        if (upper.contains("APP CHECK") || upper.contains("APP_CHECK")) {
+            return "Verifikasi Firebase App Check belum valid. Pastikan layanan Firebase AI Logic & App Check proyek aktif, lalu coba lagi."
+        }
+        val cleaned = raw
+            .replace(Regex("(?i)\\berror\\b"), "kendala")
+            .replace(Regex("(?i)\\bgagal\\b"), "belum berhasil")
+            .replace(Regex("(?i)\\bbuffering\\b"), "memuat")
+            .take(200)
+        return cleaned.ifBlank { fallback }
+    }
+
+    private fun notifyBatchJobCompletion(job: BatchQueueItem, fromRemoteBackend: Boolean) {
+        if (job.id in notifiedCompletedJobIds) return
+        notifiedCompletedJobIds += job.id
+
+        val notifyEnabled = _batchConfig.value.notifyOnCompletion
+        if (notifyEnabled) {
+            BatchCompletionNotifier.notifyJobCompleted(
+                context = getApplication(),
+                job = job
+            )
+        }
+        val prefix = if (fromRemoteBackend) "Analisis backend Cloud selesai" else "Batch Cloud selesai"
+        _statusBannerMessage.value = "$prefix: \"${job.sourceLabel.take(28)}\" (${job.generatedClipsCount} klip)."
+
+        _batchQueue.update { list ->
+            list.map { if (it.id == job.id) it.copy(notificationSent = true) else it }
+        }
+        batchQueueLocalStore.saveQueue(batchSessionKey, _batchQueue.value)
+        if (firestoreRepository != null) {
+            viewModelScope.launch {
+                firestoreRepository.markBatchJobNotificationSent(job.id)
+            }
+        }
+    }
+
+    private fun mergeCloudBatchJobs(
+        localItems: List<BatchQueueItem>,
+        cloudItems: List<BatchQueueItem>
+    ): List<BatchQueueItem> {
+        if (cloudItems.isEmpty()) return localItems
+        val byId = LinkedHashMap<String, BatchQueueItem>()
+        localItems.forEach { byId[it.id] = it }
+        cloudItems.forEach { cloud ->
+            val local = byId[cloud.id]
+            if (local == null) {
+                byId[cloud.id] = cloud
+            } else if (!local.isActive) {
+                byId[cloud.id] = if (cloud.updatedAtMs >= local.updatedAtMs || cloud.status == BatchItemStatus.COMPLETED) {
+                    cloud.copy(
+                        notificationSent = cloud.notificationSent || local.notificationSent,
+                        cloudSynced = true
+                    )
+                } else {
+                    local.copy(cloudSynced = true)
+                }
+            } else {
+                // Keep active progress locally, unless cloud remote backend pushed completion
+                if (cloud.status == BatchItemStatus.COMPLETED && local.status != BatchItemStatus.COMPLETED) {
+                    byId[cloud.id] = cloud.copy(cloudSynced = true)
+                } else {
+                    byId[cloud.id] = local.copy(cloudSynced = true)
+                }
+            }
+        }
+        return byId.values.toList()
+    }
+
+    private fun syncBatchItemsToCloudAsync(items: List<BatchQueueItem>) {
+        val repo = firestoreRepository ?: return
+        viewModelScope.launch {
+            items.forEach { item ->
+                val res = repo.upsertBatchJob(item)
+                if (res.isSuccess) {
+                    _batchQueue.update { list ->
+                        list.map { if (it.id == item.id) it.copy(cloudSynced = true) else it }
+                    }
+                }
+            }
+            batchQueueLocalStore.saveQueue(batchSessionKey, _batchQueue.value)
+        }
+    }
+
+    private fun syncSingleBatchItemToCloudAsync(item: BatchQueueItem) {
+        syncBatchItemsToCloudAsync(listOf(item))
+    }
+
     fun retryBatchItem(itemId: String) {
+        var retried: BatchQueueItem? = null
         _batchQueue.update { list ->
             list.map { item ->
                 if (item.id == itemId && (item.status == BatchItemStatus.FAILED || item.status == BatchItemStatus.CANCELLED)) {
                     item.copy(
                         status = BatchItemStatus.QUEUED,
                         progressPercent = 0,
-                        stageDetail = "Siap diproses ulang",
-                        errorMessage = null
-                    )
+                        stageDetail = "Siap diproses ulang di cloud",
+                        errorMessage = null,
+                        notificationSent = false,
+                        updatedAtMs = System.currentTimeMillis()
+                    ).also { retried = it }
                 } else {
                     item
                 }
             }
         }
+        batchQueueLocalStore.saveQueue(batchSessionKey, _batchQueue.value)
+        retried?.let { syncSingleBatchItemToCloudAsync(it) }
         if (!_isBatchRunning.value) {
             startBatchProcessing()
         }
     }
 
     fun removeBatchItem(itemId: String) {
+        val removable = _batchQueue.value.firstOrNull { it.id == itemId && !it.isActive } ?: return
         _batchQueue.update { list ->
-            list.filterNot { it.id == itemId && !it.isActive }
+            list.filterNot { it.id == removable.id }
+        }
+        batchQueueLocalStore.saveQueue(batchSessionKey, _batchQueue.value)
+        if (firestoreRepository != null) {
+            viewModelScope.launch {
+                firestoreRepository.deleteBatchJob(removable.id)
+            }
         }
     }
 
     fun clearCompletedBatchItems() {
+        val completedIds = _batchQueue.value
+            .filter { it.status == BatchItemStatus.COMPLETED }
+            .map { it.id }
+        if (completedIds.isEmpty()) return
         _batchQueue.update { list ->
             list.filterNot { it.status == BatchItemStatus.COMPLETED }
+        }
+        batchQueueLocalStore.saveQueue(batchSessionKey, _batchQueue.value)
+        if (firestoreRepository != null) {
+            viewModelScope.launch {
+                completedIds.forEach { id -> firestoreRepository.deleteBatchJob(id) }
+            }
         }
     }
 
@@ -2964,19 +3471,23 @@ class ClipperViewModel(
         activeBatchJob?.cancel()
         activeBatchJob = null
         _isBatchRunning.value = false
+        val cancelledItems = mutableListOf<BatchQueueItem>()
         _batchQueue.update { list ->
             list.map { item ->
                 if (item.isActive) {
                     item.copy(
                         status = BatchItemStatus.CANCELLED,
-                        stageDetail = "Dihentikan oleh pengguna"
-                    )
+                        stageDetail = "Dihentikan oleh pengguna",
+                        updatedAtMs = System.currentTimeMillis()
+                    ).also { cancelledItems += it }
                 } else {
                     item
                 }
             }
         }
-        _statusBannerMessage.value = "Proses batch dihentikan."
+        batchQueueLocalStore.saveQueue(batchSessionKey, _batchQueue.value)
+        syncBatchItemsToCloudAsync(cancelledItems)
+        _statusBannerMessage.value = "Proses batch cloud dihentikan."
     }
 
     fun openShareSheetByExportedId(exportedClipId: Long) {

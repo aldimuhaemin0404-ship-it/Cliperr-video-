@@ -12,25 +12,33 @@ import androidx.compose.runtime.setValue
 import com.example.data.firebase.configureAppCheck
 import com.example.data.network.SocialLinkResolver
 import com.example.data.network.UrlSecurityValidator
+import com.example.notifications.BatchCompletionNotifier
 import com.example.ui.navigation.AiClipperApp
 import com.example.ui.theme.AiClipperTheme
 
 class MainActivity : ComponentActivity() {
 
     private var pendingSharedLink by mutableStateOf<String?>(null)
+    private var openBatchQueueRequested by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
+        BatchCompletionNotifier.ensureChannel(this)
         enableEdgeToEdge()
         extractSharedText(intent)?.let { pendingSharedLink = it }
+        if (intent?.getBooleanExtra(BatchCompletionNotifier.EXTRA_OPEN_BATCH_QUEUE, false) == true) {
+            openBatchQueueRequested = true
+        }
 
         setContent {
             AiClipperTheme {
                 Surface {
                     AiClipperApp(
                         sharedLinkText = pendingSharedLink,
-                        onSharedLinkConsumed = { pendingSharedLink = null }
+                        onSharedLinkConsumed = { pendingSharedLink = null },
+                        openBatchQueueRequested = openBatchQueueRequested,
+                        onOpenBatchQueueConsumed = { openBatchQueueRequested = false }
                     )
                 }
             }
@@ -40,7 +48,13 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.hasExtra("FIREBASE_APPCHECK_DEBUG_TOKEN")) {
+            configureAppCheck(this, intent)
+        }
         extractSharedText(intent)?.let { pendingSharedLink = it }
+        if (intent.getBooleanExtra(BatchCompletionNotifier.EXTRA_OPEN_BATCH_QUEUE, false)) {
+            openBatchQueueRequested = true
+        }
     }
 
     private fun extractSharedText(intent: Intent?): String? {

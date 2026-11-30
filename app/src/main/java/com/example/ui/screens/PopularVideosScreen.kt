@@ -63,6 +63,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.network.PopularVideosCatalog
@@ -89,9 +90,10 @@ fun PopularVideosScreen(
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedPlatform by remember { mutableStateOf<SocialSourcePlatform?>(null) }
+    val catalogItems by PopularVideosCatalog.itemsFlow.collectAsStateWithLifecycle()
 
-    val filteredItems = remember(searchQuery, selectedPlatform) {
-        PopularVideosCatalog.items.filter { item ->
+    val filteredItems = remember(searchQuery, selectedPlatform, catalogItems) {
+        catalogItems.filter { item ->
             val matchesPlatform = selectedPlatform == null || item.platform == selectedPlatform
             val matchesQuery = searchQuery.isBlank() ||
                 item.title.contains(searchQuery, ignoreCase = true) ||

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,9 +36,11 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AddLink
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentPaste
@@ -51,8 +54,10 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.QueuePlayNext
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -66,10 +71,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,11 +97,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.network.PopularVideosCatalog
 import com.example.domain.model.ClipProject
 import com.example.domain.model.ClipSegment
+import com.example.domain.model.CloudAutoUpdateState
 import com.example.domain.model.PopularVideoItem
 import com.example.domain.model.SocialSourcePlatform
 import com.example.domain.model.StudioImportSource
@@ -125,6 +135,10 @@ import com.example.ui.theme.MonoTimecodeStyle
 import com.example.ui.theme.NeonMagenta
 import com.example.ui.theme.NeonPurple
 import com.example.ui.theme.StudioAmber
+import com.example.ui.theme.StudioEmerald
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun StudioScreen(
@@ -144,6 +158,7 @@ fun StudioScreen(
     onDirectExportLink: (String) -> Unit = {},
     onEnqueueSingleUrl: (String) -> Unit,
     onVideoPicked: (Uri) -> Unit,
+    onMediaResolved: (String, Long, Int, Int) -> Unit = { _, _, _, _ -> },
     onEnqueueMultipleVideos: (List<Uri>) -> Unit,
     onOpenBatchQueue: () -> Unit,
     onStudioTrimChanged: (Long, Long) -> Unit,
@@ -164,10 +179,37 @@ fun StudioScreen(
     onOpenWebStudio: () -> Unit = {},
     userDisplayName: String? = null,
     cloudSyncState: CloudSyncUiState = CloudSyncUiState.Synced(0),
+    cloudUpdateState: CloudAutoUpdateState = CloudAutoUpdateState(),
+    onSyncCloudNow: () -> Unit = {},
+    onToggleAutoCloudUpdate: (Boolean) -> Unit = {},
+    onUpdateCloudFeedUrl: (String) -> Unit = {},
+    onCheckPlayStoreUpdate: () -> Unit = {},
     onSignOut: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedLinkHint by remember { mutableStateOf("https://youtu.be/... atau https://vt.tiktok.com/...") }
+    var showCloudUpdateDialog by remember { mutableStateOf(false) }
+    val popularCatalogItems by PopularVideosCatalog.itemsFlow.collectAsStateWithLifecycle()
+
+    val lazyListState = rememberLazyListState()
+
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) {
+                onVideoPicked(uri)
+            }
+        }
+    )
+
+    val openMultipleDocumentsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+        onResult = { uris ->
+            if (uris.isNotEmpty()) {
+                onEnqueueMultipleVideos(uris)
+            }
+        }
+    )
 
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -187,17 +229,58 @@ fun StudioScreen(
         }
     )
 
-    val launchPhotoPicker = {
+    val launchDocumentPicker: () -> Unit = {
         onImportSourceChanged(StudioImportSource.GALLERY)
-        videoPickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-        )
+        runCatching {
+            openDocumentLauncher.launch(arrayOf("video/*"))
+        }.let {}
     }
 
-    val launchMultiPhotoPicker = {
-        multiVideoLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-        )
+    val launchPhotoPicker: () -> Unit = {
+        onImportSourceChanged(StudioImportSource.GALLERY)
+        runCatching {
+            videoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+            )
+        }.onFailure {
+            runCatching { openDocumentLauncher.launch(arrayOf("video/*")) }
+        }.let {}
+    }
+
+    val launchMultiPhotoPicker: () -> Unit = {
+        runCatching {
+            multiVideoLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+            )
+        }.onFailure {
+            runCatching { openMultipleDocumentsLauncher.launch(arrayOf("video/*")) }
+        }.let {}
+    }
+
+    LaunchedEffect(studioState.selectedVideo?.uriString, studioState.isLoadingVideo) {
+        val targetKey = when {
+            studioState.isLoadingVideo -> "loading_video_workspace"
+            studioState.selectedVideo != null -> "selected_video_workspace"
+            else -> null
+        } ?: return@LaunchedEffect
+        val idx = lazyListState.layoutInfo.totalItemsCount.takeIf { it > 0 }?.let {
+            val keys = listOfNotNull(
+                "header",
+                if (userDisplayName != null) "cloud_bar" else null,
+                "hero",
+                "source_grid",
+                "batch_card",
+                if (studioState.importSource == StudioImportSource.SOCIAL_LINK) "social_input" else null,
+                "ai_notice",
+                if (studioState.errorMessage != null) "studio_notice" else null,
+                if (studioState.isLoadingVideo) "loading_video_workspace" else null,
+                "selected_video_workspace"
+            )
+            keys.indexOf(targetKey).takeIf { i -> i >= 0 }
+        }
+        if (idx != null) {
+            lazyListState.animateScrollToItem(idx)
+        }
     }
 
     Box(
@@ -207,13 +290,14 @@ fun StudioScreen(
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
+            state = lazyListState,
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item {
+            item(key = "header") {
                 HomeTopHeader(
                     undoState = undoState,
                     onUndo = onUndo,
@@ -223,24 +307,27 @@ fun StudioScreen(
             }
 
             if (userDisplayName != null) {
-                item {
+                item(key = "cloud_bar") {
                     CloudAccountStatusBar(
                         displayName = userDisplayName,
                         cloudSyncState = cloudSyncState,
+                        cloudUpdateState = cloudUpdateState,
+                        onOpenCloudUpdates = { showCloudUpdateDialog = true },
                         onSignOut = onSignOut
                     )
                 }
             }
 
-            item {
+            item(key = "hero") {
                 StudioHeroCard(
                     hasSelectedVideo = studioState.selectedVideo != null,
                     isLoadingVideo = studioState.isLoadingVideo,
-                    onPickVideo = launchPhotoPicker
+                    onPickVideo = launchPhotoPicker,
+                    onPickDocument = { launchDocumentPicker() }
                 )
             }
 
-            item {
+            item(key = "source_grid") {
                 SourcePickerGrid(
                     activeSource = studioState.importSource,
                     onPickGallery = launchPhotoPicker,
@@ -263,7 +350,7 @@ fun StudioScreen(
                 )
             }
 
-            item {
+            item(key = "batch_card") {
                 BatchQueueHomeCard(
                     queueCount = batchQueueCount + exportRenderQueueCount,
                     isBatchRunning = isBatchRunning || isRenderQueueRunning,
@@ -273,7 +360,7 @@ fun StudioScreen(
             }
 
             if (studioState.importSource == StudioImportSource.SOCIAL_LINK) {
-                item {
+                item(key = "social_input") {
                     SocialLinkImportCard(
                         linkInput = studioState.linkInput,
                         placeholderHint = selectedLinkHint,
@@ -287,12 +374,12 @@ fun StudioScreen(
                 }
             }
 
-            item {
+            item(key = "ai_notice") {
                 AiDemoNoticeBanner(compact = true)
             }
 
             if (studioState.errorMessage != null) {
-                item {
+                item(key = "studio_notice") {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = CosmicSurfaceElevated,
@@ -320,7 +407,46 @@ fun StudioScreen(
                 }
             }
 
-            item {
+            if (studioState.isLoadingVideo) {
+                item(key = "loading_video_workspace") {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = CosmicSurface,
+                        border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("loading_video_workspace_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = FuturisticCyan,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Membuka & Memeriksa File Video…",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "Menyiapkan akses pemutar HD & timeline klip",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.78f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "selected_video_workspace") {
                 AnimatedVisibility(visible = studioState.selectedVideo != null) {
                     val video = studioState.selectedVideo
                     if (video != null) {
@@ -342,6 +468,9 @@ fun StudioScreen(
                             onUndo = onUndo,
                             onRedo = onRedo,
                             onAttachLocalVideo = launchPhotoPicker,
+                            onMediaResolved = { dur, w, h ->
+                                onMediaResolved(video.uriString, dur, w, h)
+                            },
                             onTrimChanged = onStudioTrimChanged,
                             onFilterSelected = onFilterSelected,
                             onBrightnessChanged = onBrightnessChanged,
@@ -361,7 +490,7 @@ fun StudioScreen(
             // Popular Today carousel
             item {
                 PopularTodayCarousel(
-                    items = PopularVideosCatalog.items,
+                    items = popularCatalogItems,
                     onSelectPopularVideo = onSelectPopularVideo,
                     onSeeAll = onSeeAllPopular
                 )
@@ -411,6 +540,17 @@ fun StudioScreen(
                     )
                 }
             }
+        }
+
+        if (showCloudUpdateDialog) {
+            CloudAutoUpdateDialog(
+                state = cloudUpdateState,
+                onDismiss = { showCloudUpdateDialog = false },
+                onToggleAutoUpdate = onToggleAutoCloudUpdate,
+                onSyncNow = onSyncCloudNow,
+                onSaveFeedUrl = onUpdateCloudFeedUrl,
+                onCheckPlayStoreUpdate = onCheckPlayStoreUpdate
+            )
         }
     }
 }
@@ -498,6 +638,8 @@ private fun HomeTopHeader(
 private fun CloudAccountStatusBar(
     displayName: String,
     cloudSyncState: CloudSyncUiState,
+    cloudUpdateState: CloudAutoUpdateState,
+    onOpenCloudUpdates: () -> Unit,
     onSignOut: () -> Unit
 ) {
     Surface(
@@ -578,24 +720,81 @@ private fun CloudAccountStatusBar(
                 }
             }
 
-            TextButton(
-                onClick = onSignOut,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("sign_out_button")
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Logout,
-                    contentDescription = stringResource(R.string.account_sign_out),
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = stringResource(R.string.account_sign_out),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color.White.copy(alpha = 0.9f)
-                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (cloudUpdateState.autoUpdateEnabled) {
+                        StudioEmerald.copy(alpha = 0.16f)
+                    } else {
+                        CosmicSurfaceElevated
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (cloudUpdateState.autoUpdateEnabled) {
+                            StudioEmerald.copy(alpha = 0.7f)
+                        } else {
+                            CosmicOutline
+                        }
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onOpenCloudUpdates)
+                        .testTag("cloud_auto_update_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (cloudUpdateState.isSyncing) {
+                            CircularProgressIndicator(
+                                color = FuturisticCyan,
+                                strokeWidth = 1.8.dp,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Autorenew,
+                                contentDescription = stringResource(R.string.cloud_update_dialog_title),
+                                tint = if (cloudUpdateState.autoUpdateEnabled) StudioEmerald else Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Text(
+                            text = if (cloudUpdateState.isSyncing) {
+                                stringResource(R.string.cloud_update_chip_syncing)
+                            } else {
+                                stringResource(R.string.cloud_update_chip_active)
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (cloudUpdateState.autoUpdateEnabled) Color(0xFF6EE7B7) else Color.White
+                        )
+                    }
+                }
+
+                TextButton(
+                    onClick = onSignOut,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("sign_out_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Logout,
+                        contentDescription = stringResource(R.string.account_sign_out),
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.account_sign_out),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White.copy(alpha = 0.9f)
+                    )
+                }
             }
         }
     }
@@ -605,7 +804,8 @@ private fun CloudAccountStatusBar(
 private fun StudioHeroCard(
     hasSelectedVideo: Boolean,
     isLoadingVideo: Boolean,
-    onPickVideo: () -> Unit
+    onPickVideo: () -> Unit,
+    onPickDocument: () -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(22.dp),
@@ -700,39 +900,65 @@ private fun StudioHeroCard(
                         }
                     }
 
-                    Button(
-                        onClick = onPickVideo,
-                        enabled = !isLoadingVideo,
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = NeonPurple,
-                            contentColor = Color.White
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("pick_video_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (isLoadingVideo) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White
+                        Button(
+                            onClick = onPickVideo,
+                            enabled = !isLoadingVideo,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = NeonPurple,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("pick_video_button")
+                        ) {
+                            if (isLoadingVideo) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.VideoLibrary,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(
+                                    if (hasSelectedVideo) R.string.studio_change_video else R.string.studio_pick_video
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                             )
-                        } else {
+                        }
+
+                        OutlinedButton(
+                            onClick = onPickDocument,
+                            enabled = !isLoadingVideo,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("pick_video_document_button")
+                        ) {
                             Icon(
-                                imageVector = Icons.Filled.VideoLibrary,
-                                contentDescription = null,
+                                imageVector = Icons.Filled.FolderOpen,
+                                contentDescription = "Pilih File dari Folder atau Downloads",
+                                tint = FuturisticCyan,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(
-                                if (hasSelectedVideo) R.string.studio_change_video else R.string.studio_pick_video
-                            ),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                        )
                     }
                 }
 
@@ -1400,6 +1626,7 @@ private fun SelectedVideoWorkspaceCard(
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onAttachLocalVideo: () -> Unit,
+    onMediaResolved: (Long, Int, Int) -> Unit,
     onTrimChanged: (Long, Long) -> Unit,
     onFilterSelected: (VideoFilterPreset) -> Unit,
     onBrightnessChanged: (Float) -> Unit,
@@ -1490,7 +1717,9 @@ private fun SelectedVideoWorkspaceCard(
                     autoPlay = true,
                     seekRequest = seekRequest,
                     playRangeRequest = playRangeRequest,
-                    onPositionChanged = { pos -> playheadPositionMs = pos }
+                    onPositionChanged = { pos -> playheadPositionMs = pos },
+                    onMediaResolved = onMediaResolved,
+                    onPickAnotherVideo = onAttachLocalVideo
                 )
 
                 ClipTimestampRangeSelector(
@@ -1627,7 +1856,8 @@ private fun SelectedVideoWorkspaceCard(
                     thumbnailUrl = video.thumbnailUrl,
                     statusNote = video.streamStatusNote,
                     onAttachLocalVideo = onAttachLocalVideo,
-                    originalUrl = video.originalShareUrl ?: video.uriString
+                    originalUrl = video.originalShareUrl ?: video.uriString,
+                    resolvedUrl = video.uriString
                 )
             }
 
@@ -1837,3 +2067,196 @@ private fun RecentProjectCard(
         }
     }
 }
+
+@Composable
+private fun CloudAutoUpdateDialog(
+    state: CloudAutoUpdateState,
+    onDismiss: () -> Unit,
+    onToggleAutoUpdate: (Boolean) -> Unit,
+    onSyncNow: () -> Unit,
+    onSaveFeedUrl: (String) -> Unit,
+    onCheckPlayStoreUpdate: () -> Unit
+) {
+    var feedUrlInput by remember(state.customFeedUrl) { mutableStateOf(state.customFeedUrl) }
+    val timeText = remember(state.lastSyncedAtMs) {
+        if (state.lastSyncedAtMs <= 0L) {
+            "Belum pernah"
+        } else {
+            SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()).format(Date(state.lastSyncedAtMs))
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CosmicSurface,
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CloudDownload,
+                    contentDescription = null,
+                    tint = FuturisticCyan
+                )
+                Text(
+                    text = stringResource(R.string.cloud_update_dialog_title),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = CosmicSurfaceElevated,
+                    border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = stringResource(R.string.cloud_update_toggle_title),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.cloud_update_toggle_desc),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFCBD5E1)
+                            )
+                        }
+                        Switch(
+                            checked = state.autoUpdateEnabled,
+                            onCheckedChange = onToggleAutoUpdate,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = StudioEmerald
+                            ),
+                            modifier = Modifier.testTag("cloud_auto_update_switch")
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = CosmicSurfaceElevated,
+                    border = BorderStroke(1.dp, CosmicOutline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Status: ${state.statusNote}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = StudioEmerald
+                        )
+                        Text(
+                            text = "Versi Katalog: ${state.catalogVersion} • ${state.cloudCatalogCount} video aktif",
+                            style = MonoTimecodeStyle,
+                            color = Color(0xFFCBD5E1)
+                        )
+                        Text(
+                            text = "Terakhir sinkron: $timeText",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF94A3B8)
+                        )
+                        Text(
+                            text = state.latestReleaseNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFE2E8F0)
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = feedUrlInput,
+                    onValueChange = { feedUrlInput = it },
+                    label = { Text("URL Katalog JSON Cloud (Opsional)") },
+                    placeholder = { Text("https://domainanda.com/catalog.json") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("cloud_feed_url_input")
+                )
+
+                Button(
+                    onClick = {
+                        if (feedUrlInput.trim() != state.customFeedUrl) {
+                            onSaveFeedUrl(feedUrlInput)
+                        } else {
+                            onSyncNow()
+                        }
+                    },
+                    enabled = !state.isSyncing,
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonPurple),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .testTag("sync_cloud_now_button")
+                ) {
+                    if (state.isSyncing) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.CloudSync,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(
+                        text = stringResource(R.string.cloud_update_sync_now),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onCheckPlayStoreUpdate,
+                    border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .testTag("play_store_update_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SystemUpdate,
+                        contentDescription = null,
+                        tint = FuturisticCyan,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.cloud_update_play_store_cta),
+                        color = FuturisticCyan,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Tutup", color = FuturisticCyan)
+            }
+        }
+    )
+}
+

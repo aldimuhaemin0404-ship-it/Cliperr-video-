@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CropPortrait
 import androidx.compose.material.icons.filled.CropSquare
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.QueuePlayNext
@@ -119,6 +120,15 @@ fun ExportSettingsScreen(
 
     val project = editorState.project
     val segment = editorState.segment
+
+    val attachDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val activeProject = project
+        if (uri != null && activeProject != null) {
+            onAttachLocalVideo(activeProject.id, uri)
+        }
+    }
 
     val attachVideoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -569,9 +579,13 @@ fun ExportSettingsScreen(
                                     )
                                     Button(
                                         onClick = {
-                                            attachVideoLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                            )
+                                            runCatching {
+                                                attachVideoLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                                )
+                                            }.onFailure {
+                                                runCatching { attachDocumentLauncher.launch(arrayOf("video/*")) }
+                                            }
                                         },
                                         enabled = !isExportingNow,
                                         colors = ButtonDefaults.buttonColors(
@@ -591,6 +605,28 @@ fun ExportSettingsScreen(
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text("Pilih File Video dari HP")
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching { attachDocumentLauncher.launch(arrayOf("video/*")) }
+                                        },
+                                        enabled = !isExportingNow,
+                                        border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("export_attach_document_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.FolderOpen,
+                                            contentDescription = null,
+                                            tint = FuturisticCyan,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Pilih File / Folder (Downloads)", color = FuturisticCyan)
                                     }
 
                                     OutlinedTextField(

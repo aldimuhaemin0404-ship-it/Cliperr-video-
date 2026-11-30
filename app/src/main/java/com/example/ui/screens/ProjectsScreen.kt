@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.PlayArrow
@@ -114,6 +115,14 @@ fun ProjectsScreen(
     var favoritesOnly by remember { mutableStateOf(false) }
     val selectedProject = remember(projects, selectedProjectId) {
         projects.firstOrNull { it.id == selectedProjectId } ?: projects.firstOrNull()
+    }
+    val attachDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val activeProj = selectedProject
+        if (uri != null && activeProj != null) {
+            onAttachLocalVideo(activeProj.id, uri)
+        }
     }
     val attachVideoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -305,9 +314,13 @@ fun ProjectsScreen(
                                     )
                                     Button(
                                         onClick = {
-                                            attachVideoLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                            )
+                                            runCatching {
+                                                attachVideoLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                                )
+                                            }.onFailure {
+                                                runCatching { attachDocumentLauncher.launch(arrayOf("video/*")) }
+                                            }
                                         },
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = NeonPurple,
@@ -325,6 +338,25 @@ fun ProjectsScreen(
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text("Pilih File Video dari HP")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching { attachDocumentLauncher.launch(arrayOf("video/*")) }
+                                        },
+                                        border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("projects_attach_document_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.FolderOpen,
+                                            contentDescription = null,
+                                            tint = FuturisticCyan,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Pilih File / Folder (Downloads)", color = FuturisticCyan)
                                     }
                                 }
                             }

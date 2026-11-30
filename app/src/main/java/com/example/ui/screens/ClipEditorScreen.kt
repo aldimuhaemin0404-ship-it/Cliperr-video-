@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.MusicNote
@@ -213,6 +214,15 @@ fun ClipEditorScreen(
     val project = editorState.project
     val segment = editorState.segment
 
+    val localDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null && project != null) {
+                onAttachLocalVideo(project.id, uri)
+            }
+        }
+    )
+
     val localVideoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
         onResult = { uri ->
@@ -221,6 +231,16 @@ fun ClipEditorScreen(
             }
         }
     )
+
+    val launchAttachLocalVideo = {
+        runCatching {
+            localVideoLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+            )
+        }.onFailure {
+            runCatching { localDocumentLauncher.launch(arrayOf("video/*")) }
+        }
+    }
 
     Scaffold(
         modifier = modifier
@@ -336,13 +356,29 @@ fun ClipEditorScreen(
                                 authorName = project.authorName,
                                 thumbnailUrl = project.thumbnailUrl,
                                 statusNote = "Untuk merender MP4 di perangkat, buka tautan asli atau tautkan file video lokal / URL stream langsung (.mp4/.m3u8).",
-                                onAttachLocalVideo = {
-                                    localVideoLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                    )
-                                },
-                                originalUrl = project.sourceUri
+                                onAttachLocalVideo = { launchAttachLocalVideo() },
+                                originalUrl = project.sourceUri,
+                                resolvedUrl = project.sourceUri
                             )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { runCatching { localDocumentLauncher.launch(arrayOf("video/*")) } },
+                                border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("editor_attach_document_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.FolderOpen,
+                                    contentDescription = null,
+                                    tint = FuturisticCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Pilih File / Folder (Downloads)", color = FuturisticCyan)
+                            }
                         }
                     }
 
@@ -466,9 +502,7 @@ fun ClipEditorScreen(
                                         if (project.hasPlayableStream) {
                                             onSaveDirectToGallery(segment, project.sourceUri)
                                         } else {
-                                            localVideoLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                            )
+                                            launchAttachLocalVideo()
                                         }
                                     }
                                     .testTag("editor_save_video_button")
