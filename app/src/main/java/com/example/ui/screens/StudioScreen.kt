@@ -101,6 +101,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.network.PopularVideosCatalog
+import com.example.data.network.SocialLinkResolver
 import com.example.domain.model.ClipProject
 import com.example.domain.model.ClipSegment
 import com.example.domain.model.CloudAutoUpdateState
@@ -348,6 +349,14 @@ fun StudioScreen(
                     },
                     onPickInstagram = {
                         selectedLinkHint = "https://instagram.com/reel/... atau URL video lainnya"
+                        onImportSourceChanged(StudioImportSource.SOCIAL_LINK)
+                    },
+                    onPickFacebook = {
+                        selectedLinkHint = "https://fb.watch/... atau facebook.com/reel/..."
+                        onImportSourceChanged(StudioImportSource.SOCIAL_LINK)
+                    },
+                    onPickX = {
+                        selectedLinkHint = "https://x.com/user/status/... atau twitter.com/..."
                         onImportSourceChanged(StudioImportSource.SOCIAL_LINK)
                     }
                 )
@@ -985,7 +994,9 @@ private fun SourcePickerGrid(
     onAddCustomUrl: () -> Unit,
     onPickYouTube: () -> Unit,
     onPickTikTok: () -> Unit,
-    onPickInstagram: () -> Unit
+    onPickInstagram: () -> Unit,
+    onPickFacebook: () -> Unit,
+    onPickX: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
@@ -1066,6 +1077,12 @@ private fun SourcePickerGrid(
                 testTag = "source_tab_link",
                 modifier = Modifier.weight(1f)
             )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             SourceActionTile(
                 label = stringResource(R.string.home_source_instagram),
                 icon = Icons.Filled.CameraAlt,
@@ -1073,6 +1090,24 @@ private fun SourcePickerGrid(
                 borderColor = NeonMagenta.copy(alpha = 0.7f),
                 onClick = onPickInstagram,
                 testTag = "source_card_instagram",
+                modifier = Modifier.weight(1f)
+            )
+            SourceActionTile(
+                label = stringResource(R.string.home_source_facebook),
+                icon = Icons.Filled.Public,
+                gradientColors = listOf(Color(0xFF1E40AF), Color(0xFF2563EB)),
+                borderColor = Color(0xFF60A5FA).copy(alpha = 0.7f),
+                onClick = onPickFacebook,
+                testTag = "source_card_facebook",
+                modifier = Modifier.weight(1f)
+            )
+            SourceActionTile(
+                label = stringResource(R.string.home_source_x),
+                icon = Icons.Filled.Link,
+                gradientColors = listOf(Color(0xFF0F172A), Color(0xFF334155)),
+                borderColor = FuturisticCyan.copy(alpha = 0.6f),
+                onClick = onPickX,
+                testTag = "source_card_x",
                 modifier = Modifier.weight(1f)
             )
         }
@@ -1421,6 +1456,11 @@ private fun SocialLinkImportCard(
     onEnqueueUrl: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    val linkResolver = remember { SocialLinkResolver() }
+    val detectedPlatform = remember(linkInput) {
+        val url = linkResolver.extractFirstUrl(linkInput)
+        if (url != null) linkResolver.detectPlatform(url) else null
+    }
     val supportedPlatforms = listOf("YouTube", "TikTok", "Instagram", "Facebook", "X / Twitter", "Threads", "Vimeo", "URL .mp4")
 
     Card(
@@ -1433,18 +1473,40 @@ private fun SocialLinkImportCard(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Link,
-                    contentDescription = null,
-                    tint = FuturisticCyan
-                )
-                Text(
-                    text = stringResource(R.string.studio_link_card_title),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Link,
+                        contentDescription = null,
+                        tint = FuturisticCyan
+                    )
+                    Text(
+                        text = stringResource(R.string.studio_link_card_title),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+                if (detectedPlatform != null) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = platformAccentColor(detectedPlatform).copy(alpha = 0.22f),
+                        border = BorderStroke(1.dp, platformAccentColor(detectedPlatform).copy(alpha = 0.8f)),
+                        modifier = Modifier.testTag("detected_social_platform_badge")
+                    ) {
+                        Text(
+                            text = "Terdeteksi: ${detectedPlatform.displayName}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
 
             Text(
@@ -1460,15 +1522,21 @@ private fun SocialLinkImportCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 supportedPlatforms.forEach { label ->
+                    val isMatched = detectedPlatform != null && (
+                        label.equals(detectedPlatform.displayName, ignoreCase = true) ||
+                            (detectedPlatform == SocialSourcePlatform.DIRECT_LINK && label == "URL .mp4")
+                        )
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = CosmicSurfaceElevated,
-                        border = BorderStroke(1.dp, CosmicOutline)
+                        color = if (isMatched) NeonPurple.copy(alpha = 0.35f) else CosmicSurfaceElevated,
+                        border = BorderStroke(1.dp, if (isMatched) FuturisticCyan else CosmicOutline)
                     ) {
                         Text(
                             text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = FuturisticCyan,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (isMatched) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (isMatched) Color.White else FuturisticCyan,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }

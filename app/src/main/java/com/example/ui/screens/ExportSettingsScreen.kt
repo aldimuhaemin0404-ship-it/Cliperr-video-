@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.model.AspectRatioPreset
 import com.example.domain.model.ClipSegment
+import com.example.domain.model.ExportContainerFormat
 import com.example.domain.model.ExportProgressState
 import com.example.domain.model.ExportQuality
 import com.example.domain.model.ExportedClip
@@ -102,12 +103,14 @@ fun ExportSettingsScreen(
     onRedo: () -> Unit = {},
     onBack: () -> Unit,
     onSelectAspectRatio: (AspectRatioPreset) -> Unit,
+    onSelectContainerFormat: (ExportContainerFormat) -> Unit = {},
     onSelectQuality: (ExportQuality) -> Unit,
     onToggleSubtitles: (Boolean) -> Unit,
     onToggleIncludeAudio: (Boolean) -> Unit,
     onToggleMusic: (Boolean) -> Unit,
     onToggleAutoOpenShareSheet: (Boolean) -> Unit,
     onToggleWatermark: (Boolean) -> Unit = {},
+    onExportSubtitleSrt: () -> Unit = {},
     onStartExport: (ClipSegment, String) -> Unit,
     onEnqueueExport: (ClipSegment, String) -> Unit = { _, _ -> },
     onAttachLocalVideo: (Long, Uri) -> Unit = { _, _ -> },
@@ -247,9 +250,9 @@ fun ExportSettingsScreen(
                                     }
                                     Text(
                                         text = if (segment.aspectRatio == AspectRatioPreset.VERTICAL_9_16 || segment.aspectRatio == AspectRatioPreset.PORTRAIT_4_5) {
-                                            "Format Vertikal • ${segment.aspectRatio.label} • ${segment.exportQuality.label} • $wmSummary"
+                                            "Format Vertikal • ${segment.aspectRatio.label} • ${segment.exportQuality.label} • ${segment.containerFormat.shortLabel} • $wmSummary"
                                         } else {
-                                            "Format ${segment.aspectRatio.label} • ${segment.exportQuality.label} • $wmSummary"
+                                            "Format ${segment.aspectRatio.label} • ${segment.exportQuality.label} • ${segment.containerFormat.shortLabel} • $wmSummary"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -406,6 +409,40 @@ fun ExportSettingsScreen(
                         }
                     }
 
+                    // Wadah File Video: MP4 Standar vs WebM (Eksperimental)
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = stringResource(R.string.export_settings_container_format),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                WatermarkOptionCard(
+                                    title = stringResource(R.string.export_settings_mp4_label),
+                                    subtitle = stringResource(R.string.export_settings_mp4_desc),
+                                    selected = segment.containerFormat == ExportContainerFormat.MP4,
+                                    onClick = { onSelectContainerFormat(ExportContainerFormat.MP4) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("export_container_mp4")
+                                )
+                                WatermarkOptionCard(
+                                    title = stringResource(R.string.export_settings_webm_label),
+                                    subtitle = stringResource(R.string.export_settings_webm_desc),
+                                    selected = segment.containerFormat == ExportContainerFormat.WEBM_EXPERIMENTAL,
+                                    onClick = { onSelectContainerFormat(ExportContainerFormat.WEBM_EXPERIMENTAL) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("export_container_webm_experimental")
+                                )
+                            }
+                        }
+                    }
+
                     // Watermark selection (Tanpa Watermark vs Dengan Watermark)
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -476,6 +513,29 @@ fun ExportSettingsScreen(
                                 onCheckedChange = onToggleAutoOpenShareSheet,
                                 testTag = "export_auto_share_switch"
                             )
+                            if (segment.subtitleCues.isNotEmpty()) {
+                                OutlinedButton(
+                                    onClick = onExportSubtitleSrt,
+                                    border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("export_settings_export_srt_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Subtitles,
+                                        contentDescription = null,
+                                        tint = FuturisticCyan,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.export_settings_export_srt_cta),
+                                        color = FuturisticCyan
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -497,7 +557,7 @@ fun ExportSettingsScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "Merender ${segment.exportQuality.label} MP4…",
+                                            text = "Merender ${segment.exportQuality.label} ${segment.containerFormat.shortLabel}…",
                                             style = MaterialTheme.typography.titleSmall,
                                             color = Color.White
                                         )
@@ -568,7 +628,7 @@ fun ExportSettingsScreen(
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Text(
-                                        text = "Video Sumber Diperlukan untuk Ekspor MP4",
+                                        text = "Video Sumber Diperlukan untuk Ekspor Video",
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         color = FuturisticCyan
                                     )

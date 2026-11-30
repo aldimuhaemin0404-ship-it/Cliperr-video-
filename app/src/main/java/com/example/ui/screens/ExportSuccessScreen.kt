@@ -172,16 +172,31 @@ fun ExportSuccessScreen(
                         textAlign = TextAlign.Center
                     )
 
-                    if (!exportedClip?.galleryUri.isNullOrBlank()) {
+                    if (exportedClip != null) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = StudioEmerald.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, StudioEmerald.copy(alpha = 0.55f))
+                            color = if (!exportedClip.galleryUri.isNullOrBlank()) {
+                                StudioEmerald.copy(alpha = 0.16f)
+                            } else {
+                                NeonPurple.copy(alpha = 0.22f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (!exportedClip.galleryUri.isNullOrBlank()) {
+                                    StudioEmerald.copy(alpha = 0.55f)
+                                } else {
+                                    FuturisticCyan.copy(alpha = 0.6f)
+                                }
+                            )
                         ) {
                             Text(
-                                text = "Tersimpan di Galeri HP • Movies/AIClipper",
+                                text = if (!exportedClip.galleryUri.isNullOrBlank()) {
+                                    "${exportedClip.containerFormat.shortLabel} • Tersimpan di Galeri HP • Movies/AIClipper"
+                                } else {
+                                    "${exportedClip.containerFormat.shortLabel} • Siap Dibagikan"
+                                },
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = StudioEmerald,
+                                color = if (!exportedClip.galleryUri.isNullOrBlank()) StudioEmerald else FuturisticCyan,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                             )
                         }
@@ -281,7 +296,8 @@ fun ExportSuccessScreen(
                                             shareUri = uri,
                                             title = exportedClip.title,
                                             captionText = caption,
-                                            platform = target
+                                            platform = target,
+                                            mimeType = exportedClip.containerFormat.mimeType
                                         )
                                         onShareFeedback(
                                             when (result) {
@@ -339,11 +355,12 @@ fun ExportSuccessScreen(
                             val clip = exportedClip
                             val galleryUri = clip?.galleryUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
                             val shareUri = clip?.let { onGetShareUri(it) }
+                            val mime = clip?.containerFormat?.mimeType ?: "video/mp4"
                             val openedGallery = if (galleryUri != null) {
                                 runCatching {
                                     context.startActivity(
                                         Intent(Intent.ACTION_VIEW).apply {
-                                            setDataAndType(galleryUri, "video/mp4")
+                                            setDataAndType(galleryUri, mime)
                                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                         }
                                     )
@@ -357,7 +374,7 @@ fun ExportSuccessScreen(
                                     runCatching {
                                         context.startActivity(
                                             Intent(Intent.ACTION_VIEW).apply {
-                                                setDataAndType(shareUri, "video/mp4")
+                                                setDataAndType(shareUri, mime)
                                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                             }
                                         )

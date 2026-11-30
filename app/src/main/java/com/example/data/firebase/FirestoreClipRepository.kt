@@ -375,6 +375,23 @@ class FirestoreClipRepository(
         }
     }
 
+    suspend fun deleteSegment(localSegmentId: Long): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/segments"
+        return try {
+            val uid = requireUserId()
+            val segRef = db.collection("users").document(uid)
+                .collection("segments").document(segmentDocId(localSegmentId))
+            docPath = segRef.path
+            segRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun upsertBatchJob(item: BatchQueueItem): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/batchJobs"
         return try {

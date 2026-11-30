@@ -70,6 +70,23 @@ class SocialLinkResolver(
                     code?.takeIf { it.matches(Regex("^[a-zA-Z0-9_-]{5,30}$")) }
                         ?.let { "https://www.instagram.com/p/$it/embed" }
                 }
+                host.contains("facebook.com") || host == "fb.watch" || host == "fb.com" -> {
+                    val isVideoPath = host == "fb.watch" ||
+                        segments.any { it == "videos" || it == "reel" || it == "watch" } ||
+                        normalized.contains("watch", ignoreCase = true)
+                    if (isVideoPath) {
+                        val encodedTarget = URLEncoder.encode(normalized, "UTF-8")
+                        "https://www.facebook.com/plugins/video.php?href=$encodedTarget&show_text=false"
+                    } else {
+                        null
+                    }
+                }
+                host == "x.com" || host.endsWith(".x.com") || host.contains("twitter.com") -> {
+                    val statusIdx = segments.indexOf("status")
+                    val statusId = if (statusIdx >= 0) segments.getOrNull(statusIdx + 1) else null
+                    statusId?.takeIf { it.matches(Regex("^[0-9]{8,25}$")) }
+                        ?.let { "https://platform.twitter.com/embed/Tweet.html?id=$it" }
+                }
                 else -> null
             }
 
@@ -128,7 +145,7 @@ class SocialLinkResolver(
 
     suspend fun resolveLink(rawInput: String): ResolvedSocialVideo = withContext(Dispatchers.IO) {
         val extractedUrl = extractFirstUrl(rawInput)
-            ?: throw IllegalArgumentException("Masukkan tautan URL video yang valid (YouTube, TikTok, Instagram, atau URL .mp4/.m3u8).")
+            ?: throw IllegalArgumentException("Masukkan tautan URL video yang valid (YouTube, TikTok, Instagram, Facebook, X, atau URL .mp4/.m3u8).")
 
         val initialPlatform = detectPlatform(extractedUrl)
 
@@ -301,6 +318,7 @@ class SocialLinkResolver(
         val endpoint = when (platform) {
             SocialSourcePlatform.YOUTUBE -> "https://www.youtube.com/oembed?url=$encoded&format=json"
             SocialSourcePlatform.TIKTOK -> "https://www.tiktok.com/oembed?url=$encoded"
+            SocialSourcePlatform.X_TWITTER -> "https://publish.twitter.com/oembed?url=$encoded"
             SocialSourcePlatform.VIMEO -> "https://vimeo.com/api/oembed.json?url=$encoded"
             else -> return null
         }
@@ -315,8 +333,15 @@ class SocialLinkResolver(
                 if (!response.isSuccessful) return@use null
                 val body = response.body?.string() ?: return@use null
                 val json = JSONObject(body)
+                val htmlTitleFallback = json.optString("html")
+                    .takeIf { it.isNotBlank() }
+                    ?.replace(Regex("<[^>]+>"), " ")
+                    ?.replace(Regex("\\s+"), " ")
+                    ?.trim()
+                    ?.take(90)
+                    ?.takeIf { it.isNotBlank() }
                 OEmbedInfo(
-                    title = json.optString("title").takeIf { it.isNotBlank() },
+                    title = json.optString("title").takeIf { it.isNotBlank() } ?: htmlTitleFallback,
                     authorName = json.optString("author_name").takeIf { it.isNotBlank() },
                     thumbnailUrl = json.optString("thumbnail_url").takeIf { it.isNotBlank() },
                     width = json.optInt("width").takeIf { it > 0 },

@@ -36,6 +36,12 @@ interface ClipDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSegments(segments: List<ClipSegmentEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSingleSegment(segment: ClipSegmentEntity): Long
+
+    @Query("DELETE FROM clip_segments WHERE id = :segmentId")
+    suspend fun deleteSegmentById(segmentId: Long)
+
     @Update
     suspend fun updateSegment(segment: ClipSegmentEntity)
 

@@ -8,9 +8,11 @@ import com.example.domain.model.BatchQueueItem
 import com.example.domain.model.CaptionTone
 import com.example.domain.model.ClipProject
 import com.example.domain.model.ClipSegment
+import com.example.domain.model.ExportContainerFormat
 import com.example.domain.model.ExportQuality
 import com.example.domain.model.ExportedClip
 import com.example.domain.model.HookOverlayStyle
+import com.example.domain.model.SubtitlePosition
 import com.example.domain.model.TargetPlatform
 import com.example.domain.model.VideoFilterPreset
 import com.example.domain.model.VideoTransitionStyle
@@ -109,6 +111,11 @@ data class CloudClipSegment(
     val exportQuality: String = ExportQuality.HD_1080P.name,
     val includeWatermark: Boolean = false,
     val favorite: Boolean = false,
+    val subtitleTextColorHex: String = "#FFFFFF",
+    val subtitleBgColorHex: String = "#0B0E14",
+    val subtitleBgAlpha: Double = 0.82,
+    val subtitlePosition: String = SubtitlePosition.BOTTOM.name,
+    val containerFormat: String = ExportContainerFormat.MP4.name,
     val placeholderAi: Boolean = false,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
@@ -144,6 +151,11 @@ data class CloudClipSegment(
         exportQuality = safeEnumValueOf(exportQuality, ExportQuality.HD_1080P),
         includeWatermark = includeWatermark,
         isFavorite = favorite,
+        subtitleTextColorHex = subtitleTextColorHex.ifBlank { "#FFFFFF" },
+        subtitleBgColorHex = subtitleBgColorHex.ifBlank { "#0B0E14" },
+        subtitleBgAlpha = subtitleBgAlpha.toFloat().coerceIn(0f, 1f),
+        subtitlePosition = safeEnumValueOf(subtitlePosition, SubtitlePosition.BOTTOM),
+        containerFormat = safeEnumValueOf(containerFormat, ExportContainerFormat.MP4),
         isPlaceholderAi = placeholderAi
     )
 }
@@ -163,6 +175,7 @@ data class CloudExportedClip(
     val fileSizeBytes: Long = 0L,
     val aspectRatio: String = AspectRatioPreset.VERTICAL_9_16.name,
     val galleryUri: String? = null,
+    val containerFormat: String = ExportContainerFormat.MP4.name,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 ) {
@@ -176,6 +189,7 @@ data class CloudExportedClip(
         fileSizeBytes = fileSizeBytes,
         aspectRatio = safeEnumValueOf(aspectRatio, AspectRatioPreset.VERTICAL_9_16),
         galleryUri = galleryUri,
+        containerFormat = safeEnumValueOf(containerFormat, ExportContainerFormat.MP4),
         exportedAtMs = (createdAt?.seconds ?: 0L) * 1000L
     )
 }
@@ -336,6 +350,11 @@ internal fun ClipSegment.toFirestoreCreateMap(
         "exportQuality" to exportQuality.name,
         "includeWatermark" to includeWatermark,
         "favorite" to isFavorite,
+        "subtitleTextColorHex" to subtitleTextColorHex.take(16),
+        "subtitleBgColorHex" to subtitleBgColorHex.take(16),
+        "subtitleBgAlpha" to subtitleBgAlpha.toDouble().coerceIn(0.0, 1.0),
+        "subtitlePosition" to subtitlePosition.name,
+        "containerFormat" to containerFormat.name,
         "placeholderAi" to isPlaceholderAi,
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
@@ -374,6 +393,11 @@ internal fun ClipSegment.toFirestoreUpdateMap(): Map<String, Any> {
         "exportQuality" to exportQuality.name,
         "includeWatermark" to includeWatermark,
         "favorite" to isFavorite,
+        "subtitleTextColorHex" to subtitleTextColorHex.take(16),
+        "subtitleBgColorHex" to subtitleBgColorHex.take(16),
+        "subtitleBgAlpha" to subtitleBgAlpha.toDouble().coerceIn(0.0, 1.0),
+        "subtitlePosition" to subtitlePosition.name,
+        "containerFormat" to containerFormat.name,
         "placeholderAi" to isPlaceholderAi,
         "updatedAt" to FieldValue.serverTimestamp()
     ).filterValues { it != null }.mapValues { it.value!! }
@@ -395,6 +419,7 @@ internal fun ExportedClip.toFirestoreCreateMap(
         "fileSizeBytes" to fileSizeBytes.coerceAtLeast(0L),
         "aspectRatio" to aspectRatio.name,
         "galleryUri" to sanitizeGalleryUriOrNull(galleryUri),
+        "containerFormat" to containerFormat.name,
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
     ).filterValues { it != null }.mapValues { it.value!! }
@@ -407,6 +432,7 @@ internal fun ExportedClip.toFirestoreUpdateMap(): Map<String, Any> =
         "fileSizeBytes" to fileSizeBytes.coerceAtLeast(0L),
         "aspectRatio" to aspectRatio.name,
         "galleryUri" to sanitizeGalleryUriOrNull(galleryUri),
+        "containerFormat" to containerFormat.name,
         "updatedAt" to FieldValue.serverTimestamp()
     ).filterValues { it != null }.mapValues { it.value!! }
 

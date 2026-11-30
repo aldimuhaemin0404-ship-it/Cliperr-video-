@@ -38,6 +38,13 @@ class ClipProjectRepository(
     suspend fun getSegmentsForProject(projectId: Long): List<ClipSegment> =
         clipDao.getSegmentsForProject(projectId).map { it.toDomain() }
 
+    suspend fun insertSegment(segment: ClipSegment): Long =
+        clipDao.insertSingleSegment(segment.toEntity())
+
+    suspend fun deleteSegment(segmentId: Long) {
+        clipDao.deleteSegmentById(segmentId)
+    }
+
     suspend fun updateSegment(segment: ClipSegment) {
         clipDao.updateSegment(segment.toEntity())
     }

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -7,14 +8,17 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,29 +30,32 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddLink
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Brightness6
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueuePlayNext
+import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Title
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -57,6 +64,7 @@ import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,10 +73,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -78,61 +88,71 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
-import androidx.media3.common.MediaItem
-import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import com.example.R
 import com.example.domain.model.AspectRatioPreset
 import com.example.domain.model.CaptionTone
+import com.example.domain.model.ClipProject
 import com.example.domain.model.ClipSegment
+import com.example.domain.model.ExportContainerFormat
 import com.example.domain.model.ExportProgressState
 import com.example.domain.model.HookOverlayStyle
 import com.example.domain.model.MusicTrackRecommendation
+import com.example.domain.model.SubtitlePosition
 import com.example.domain.model.UndoHistoryUiState
 import com.example.domain.model.VideoFilterPreset
 import com.example.domain.model.VideoTransitionStyle
 import com.example.media.MediaPlaybackCache
+import com.example.ui.components.AiColorGradingCard
 import com.example.ui.components.AiDemoNoticeBanner
+import com.example.ui.components.AudioSpectrumVisualizerCard
 import com.example.ui.components.ExportProgressBanner
 import com.example.ui.components.FilmstripTimelineBar
 import com.example.ui.components.GlobalUndoRedoControls
+import com.example.ui.components.ProTimelineDock
 import com.example.ui.components.SocialLinkPreviewCard
 import com.example.ui.components.VideoClipPlayerPreview
-import com.example.ui.components.VideoFilterControlsCard
 import com.example.ui.components.ViralScoreBadge
 import com.example.ui.components.formatDurationShort
 import com.example.ui.components.formatTimecode
+import com.example.ui.components.parseSubtitleHexColor
 import com.example.ui.state.EditorUiState
 import com.example.ui.theme.ActionButtonGradient
 import com.example.ui.theme.CosmicBackground
 import com.example.ui.theme.CosmicOutline
 import com.example.ui.theme.CosmicSurface
 import com.example.ui.theme.CosmicSurfaceElevated
+import com.example.ui.theme.FuturisticBlue
 import com.example.ui.theme.FuturisticCyan
 import com.example.ui.theme.MonoTimecodeStyle
+import com.example.ui.theme.NeonMagenta
 import com.example.ui.theme.NeonPurple
 
-private enum class EditorTool(val label: String) {
-    TRIM("Potong"),
-    AUDIO("Musik AI"),
-    HOOK("Hook 3s"),
-    SUBTITLE("Subtitle"),
-    RATIO("Rasio"),
-    FILTER("Filter"),
-    BRIGHTNESS("Cahaya"),
-    TRANSITION("Transisi")
+private enum class EditorTool(
+    val railLabel: String,
+    val tagKey: String,
+    val icon: ImageVector
+) {
+    TRIM("Media", "trim", Icons.Filled.ContentCut),
+    SUBTITLE("Text", "subtitle", Icons.Filled.Title),
+    TRANSITION("Effect", "transition", Icons.Filled.Compare),
+    RATIO("Overlay", "ratio", Icons.Filled.Layers),
+    AUDIO("Audio", "audio", Icons.Filled.MusicNote),
+    FILTER("Adjust", "filter", Icons.Filled.Tune),
+    HOOK("AI Tools", "hook", Icons.Filled.AutoAwesome)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -146,6 +166,7 @@ fun ClipEditorScreen(
     onBack: () -> Unit,
     onUpdateTrim: (Long, Long) -> Unit,
     onUpdateAspectRatio: (AspectRatioPreset) -> Unit,
+    onUpdateContainerFormat: (ExportContainerFormat) -> Unit = {},
     onUpdateFilter: (VideoFilterPreset) -> Unit,
     onUpdateBrightness: (Float) -> Unit,
     onResetFilters: () -> Unit,
@@ -172,6 +193,19 @@ fun ClipEditorScreen(
     onUpdateSubtitleCue: (Int, String) -> Unit,
     onAddSubtitleCue: () -> Unit = {},
     onRemoveSubtitleCue: (Int) -> Unit = {},
+    onShiftSubtitleCueTiming: (Int, Long, Long) -> Unit = { _, _, _ -> },
+    onClearAllSubtitleCues: () -> Unit = {},
+    onUpdateSubtitleTextColor: (String) -> Unit = {},
+    onUpdateSubtitleBgColor: (String) -> Unit = {},
+    onUpdateSubtitleBgAlpha: (Float) -> Unit = {},
+    onUpdateSubtitlePosition: (SubtitlePosition) -> Unit = {},
+    onExportSubtitleSrt: () -> Unit = {},
+    onExportSubtitleSrtToUri: (Uri) -> Unit = {},
+    onGetShareableSrtUri: () -> Uri? = { null },
+    onSwitchClip: (Long) -> Unit = {},
+    onAddClip: () -> Unit = {},
+    onDuplicateClip: () -> Unit = {},
+    onDeleteClip: (Long) -> Unit = {},
     onSaveChanges: () -> Unit,
     onSaveDirectToGallery: (ClipSegment, String) -> Unit = { _, _ -> },
     onOpenExportSettings: () -> Unit,
@@ -217,6 +251,13 @@ fun ClipEditorScreen(
 
     val project = editorState.project
     val segment = editorState.segment
+    val projectSegments = remember(editorState.projectSegments, segment) {
+        if (editorState.projectSegments.isNotEmpty()) {
+            editorState.projectSegments
+        } else {
+            listOfNotNull(segment)
+        }
+    }
 
     val localDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -236,13 +277,39 @@ fun ClipEditorScreen(
         }
     )
 
-    val launchAttachLocalVideo = {
+    val createSrtDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-subrip"),
+        onResult = { uri ->
+            if (uri != null) {
+                onExportSubtitleSrtToUri(uri)
+            }
+        }
+    )
+
+    val launchAttachLocalVideo: () -> Unit = {
         runCatching {
             localVideoLauncher.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
             )
         }.onFailure {
             runCatching { localDocumentLauncher.launch(arrayOf("video/*")) }
+        }
+        Unit
+    }
+
+    val launchShareSrt: () -> Unit = {
+        val srtUri = onGetShareableSrtUri()
+        if (srtUri != null) {
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/x-subrip"
+                putExtra(Intent.EXTRA_STREAM, srtUri)
+                putExtra(Intent.EXTRA_SUBJECT, "${segment?.title ?: "subtitle"}.srt")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(sendIntent, "Bagikan Subtitle .SRT").apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            runCatching { context.startActivity(chooser) }
         }
     }
 
@@ -261,7 +328,9 @@ fun ClipEditorScreen(
                     ) {
                         Text(
                             text = stringResource(R.string.editor_title),
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         if (segment != null) {
                             ViralScoreBadge(score = segment.viralScore)
@@ -308,11 +377,10 @@ fun ClipEditorScreen(
             )
         }
     ) { innerPadding ->
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
+                .padding(innerPadding)
         ) {
             if (editorState.isLoading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -326,294 +394,257 @@ fun ClipEditorScreen(
                     )
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .widthIn(max = 680.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                val isWideWorkspace = maxWidth >= 700.dp
+
+                Row(
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    item {
-                        if (project.hasPlayableStream) {
-                            VideoClipPlayerPreview(
-                                videoUri = Uri.parse(project.sourceUri),
-                                aspectRatio = segment.aspectRatio,
-                                startMs = segment.startMs,
-                                endMs = segment.endMs,
-                                videoFilter = segment.videoFilter,
-                                brightness = segment.brightness,
-                                overlayHook = segment.hookLine,
-                                subtitleCues = segment.subtitleCues,
-                                showCaptionOverlay = segment.showSubtitles,
-                                showIntroHook = segment.showIntroHook,
-                                hookDurationMs = segment.hookDurationMs,
-                                hookOverlayStyle = segment.hookOverlayStyle,
-                                transitionStyle = segment.transitionStyle,
-                                transitionDurationMs = segment.transitionDurationMs,
-                                selectedMusicTitle = segment.selectedMusicTitle,
-                                includeWatermark = segment.includeWatermark
-                            )
-                        } else {
-                            SocialLinkPreviewCard(
-                                title = project.title,
-                                platformName = project.sourcePlatformName ?: "Sosial Media",
-                                authorName = project.authorName,
-                                thumbnailUrl = project.thumbnailUrl,
-                                statusNote = "Untuk merender MP4 di perangkat, buka tautan asli atau tautkan file video lokal / URL stream langsung (.mp4/.m3u8).",
-                                onAttachLocalVideo = { launchAttachLocalVideo() },
-                                originalUrl = project.sourceUri,
-                                resolvedUrl = project.sourceUri
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            OutlinedButton(
-                                onClick = { runCatching { localDocumentLauncher.launch(arrayOf("video/*")) } },
-                                border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
-                                shape = RoundedCornerShape(14.dp),
+                    // Left Pro Studio Vertical Tool Rail (matching dark-neon cosmic studio layout)
+                    ProEditorLeftRail(
+                        activeTool = activeTool,
+                        onToolSelected = { activeTool = it },
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(68.dp)
+                            .background(Color(0xFF070A17))
+                            .border(width = 0.8.dp, color = CosmicOutline.copy(alpha = 0.65f))
+                    )
+
+                    if (isWideWorkspace) {
+                        // Tablet / Landscape split: Center stage (Preview + Quick Bar + Timeline Dock) + Right Inspector
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            LazyColumn(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("editor_attach_document_button")
+                                    .weight(1.15f)
+                                    .fillMaxHeight(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.FolderOpen,
-                                    contentDescription = null,
-                                    tint = FuturisticCyan,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Pilih File / Folder (Downloads)", color = FuturisticCyan)
+                                item {
+                                    EditorStagePreviewBlock(
+                                        project = project,
+                                        segment = segment,
+                                        onAttachLocalVideo = launchAttachLocalVideo,
+                                        onOpenDocuments = { runCatching { localDocumentLauncher.launch(arrayOf("video/*")) } }
+                                    )
+                                }
+                                item {
+                                    QuickRatioAndFormatStrip(
+                                        segment = segment,
+                                        onUpdateAspectRatio = onUpdateAspectRatio,
+                                        onUpdateContainerFormat = onUpdateContainerFormat
+                                    )
+                                }
+                                item {
+                                    ExportProgressBanner(
+                                        state = exportProgress,
+                                        onCancel = onCancelExport,
+                                        onOpenExports = onOpenExports,
+                                        onDismiss = onDismissExportBanner
+                                    )
+                                }
+                                item {
+                                    ProTimelineDock(
+                                        segments = projectSegments,
+                                        activeSegment = segment,
+                                        totalDurationMs = project.durationMs.coerceAtLeast(2_000L),
+                                        thumbnails = editorState.thumbnails,
+                                        onSelectClip = onSwitchClip,
+                                        onAddClip = onAddClip,
+                                        onDuplicateClip = onDuplicateClip,
+                                        onDeleteClip = onDeleteClip,
+                                        onOpenMusicTool = { activeTool = EditorTool.AUDIO },
+                                        onOpenHookTool = { activeTool = EditorTool.HOOK }
+                                    )
+                                }
+                            }
+
+                            LazyColumn(
+                                modifier = Modifier
+                                    .weight(0.95f)
+                                    .fillMaxHeight(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                item {
+                                    ContextualToolPanel(
+                                        activeTool = activeTool,
+                                        project = project,
+                                        segment = segment,
+                                        editorState = editorState,
+                                        canMerge = project.hasPlayableStream && exportProgress !is ExportProgressState.Exporting,
+                                        onUpdateTrim = onUpdateTrim,
+                                        onUpdateAspectRatio = onUpdateAspectRatio,
+                                        onUpdateContainerFormat = onUpdateContainerFormat,
+                                        onUpdateFilter = onUpdateFilter,
+                                        onUpdateBrightness = onUpdateBrightness,
+                                        onResetFilters = onResetFilters,
+                                        onToggleSubtitles = onToggleSubtitles,
+                                        onToggleIncludeAudio = onToggleIncludeAudio,
+                                        onToggleWatermark = onToggleWatermark,
+                                        onToggleIntroHook = onToggleIntroHook,
+                                        onUpdateHookDuration = onUpdateHookDuration,
+                                        onUpdateHookStyle = onUpdateHookStyle,
+                                        onGenerateVisualHook = onGenerateVisualHook,
+                                        onAnalyzeAudioMusic = onAnalyzeAudioMusic,
+                                        onSelectMusicTrack = onSelectMusicTrack,
+                                        onSelectCustomMusicUrl = onSelectCustomMusicUrl,
+                                        onToggleMusicPreview = onToggleMusicPreview,
+                                        onUpdateMusicVolume = onUpdateMusicVolume,
+                                        onUpdateTransitionStyle = onUpdateTransitionStyle,
+                                        onUpdateTransitionDuration = onUpdateTransitionDuration,
+                                        onMergeAllClipsWithTransitions = onMergeAllClipsWithTransitions,
+                                        onUpdateHook = onUpdateHook,
+                                        onUpdateCaption = onUpdateCaption,
+                                        onRegenerateCaption = onRegenerateCaption,
+                                        onGenerateSubtitles = onGenerateSubtitles,
+                                        onUpdateSubtitleCue = onUpdateSubtitleCue,
+                                        onAddSubtitleCue = onAddSubtitleCue,
+                                        onRemoveSubtitleCue = onRemoveSubtitleCue,
+                                        onShiftSubtitleCueTiming = onShiftSubtitleCueTiming,
+                                        onClearAllSubtitleCues = onClearAllSubtitleCues,
+                                        onUpdateSubtitleTextColor = onUpdateSubtitleTextColor,
+                                        onUpdateSubtitleBgColor = onUpdateSubtitleBgColor,
+                                        onUpdateSubtitleBgAlpha = onUpdateSubtitleBgAlpha,
+                                        onUpdateSubtitlePosition = onUpdateSubtitlePosition,
+                                        onExportSubtitleSrt = onExportSubtitleSrt,
+                                        onSaveAsSrt = {
+                                            val safeName = segment.title.ifBlank { "aldi_clip" }
+                                                .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                                            runCatching { createSrtDocumentLauncher.launch("$safeName.srt") }
+                                        },
+                                        onShareSrt = launchShareSrt
+                                    )
+                                }
+                                item {
+                                    EditorBottomExportActions(
+                                        project = project,
+                                        segment = segment,
+                                        exportProgress = exportProgress,
+                                        onSaveChanges = onSaveChanges,
+                                        onSaveDirectToGallery = onSaveDirectToGallery,
+                                        onAttachLocalVideo = launchAttachLocalVideo,
+                                        onOpenExportSettings = onOpenExportSettings,
+                                        onEnqueueForBackgroundExport = onEnqueueForBackgroundExport
+                                    )
+                                }
                             }
                         }
-                    }
-
-                    item {
-                        ExportProgressBanner(
-                            state = exportProgress,
-                            onCancel = onCancelExport,
-                            onOpenExports = onOpenExports,
-                            onDismiss = onDismissExportBanner
-                        )
-                    }
-
-                    // 8-Tool Interactive Grid (Screen 6 concept)
-                    item {
-                        EditorToolsGridCard(
-                            activeTool = activeTool,
-                            onToolSelected = { tool -> activeTool = tool }
-                        )
-                    }
-
-                    // Active tool contextual panel placed immediately below the grid
-                    when (activeTool) {
-                        EditorTool.TRIM -> {
+                    } else {
+                        // Mobile vertical ergonomic studio: Left Rail + Scrollable Workspace
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
                             item {
-                                EditorTrimCard(
+                                EditorStagePreviewBlock(
+                                    project = project,
                                     segment = segment,
-                                    totalDurationMs = project.durationMs.coerceAtLeast(2_000L),
-                                    thumbnails = editorState.thumbnails,
-                                    onUpdateTrim = onUpdateTrim
+                                    onAttachLocalVideo = launchAttachLocalVideo,
+                                    onOpenDocuments = { runCatching { localDocumentLauncher.launch(arrayOf("video/*")) } }
                                 )
                             }
-                        }
 
-                        EditorTool.AUDIO -> {
                             item {
-                                EditorAiMusicCard(
+                                QuickRatioAndFormatStrip(
+                                    segment = segment,
+                                    onUpdateAspectRatio = onUpdateAspectRatio,
+                                    onUpdateContainerFormat = onUpdateContainerFormat
+                                )
+                            }
+
+                            item {
+                                ExportProgressBanner(
+                                    state = exportProgress,
+                                    onCancel = onCancelExport,
+                                    onOpenExports = onOpenExports,
+                                    onDismiss = onDismissExportBanner
+                                )
+                            }
+
+                            item {
+                                ContextualToolPanel(
+                                    activeTool = activeTool,
+                                    project = project,
                                     segment = segment,
                                     editorState = editorState,
+                                    canMerge = project.hasPlayableStream && exportProgress !is ExportProgressState.Exporting,
+                                    onUpdateTrim = onUpdateTrim,
+                                    onUpdateAspectRatio = onUpdateAspectRatio,
+                                    onUpdateContainerFormat = onUpdateContainerFormat,
+                                    onUpdateFilter = onUpdateFilter,
+                                    onUpdateBrightness = onUpdateBrightness,
+                                    onResetFilters = onResetFilters,
+                                    onToggleSubtitles = onToggleSubtitles,
+                                    onToggleIncludeAudio = onToggleIncludeAudio,
+                                    onToggleWatermark = onToggleWatermark,
+                                    onToggleIntroHook = onToggleIntroHook,
+                                    onUpdateHookDuration = onUpdateHookDuration,
+                                    onUpdateHookStyle = onUpdateHookStyle,
+                                    onGenerateVisualHook = onGenerateVisualHook,
                                     onAnalyzeAudioMusic = onAnalyzeAudioMusic,
                                     onSelectMusicTrack = onSelectMusicTrack,
                                     onSelectCustomMusicUrl = onSelectCustomMusicUrl,
                                     onToggleMusicPreview = onToggleMusicPreview,
                                     onUpdateMusicVolume = onUpdateMusicVolume,
-                                    onToggleIncludeAudio = onToggleIncludeAudio
-                                )
-                            }
-                        }
-
-                        EditorTool.RATIO -> {
-                            item {
-                                EditorRatioAudioCard(
-                                    segment = segment,
-                                    onUpdateAspectRatio = onUpdateAspectRatio,
-                                    onToggleIncludeAudio = onToggleIncludeAudio,
-                                    onToggleSubtitles = onToggleSubtitles,
-                                    onToggleWatermark = onToggleWatermark
-                                )
-                            }
-                        }
-
-                        EditorTool.FILTER, EditorTool.BRIGHTNESS -> {
-                            item {
-                                VideoFilterControlsCard(
-                                    selectedFilter = segment.videoFilter,
-                                    brightness = segment.brightness,
-                                    onFilterSelected = onUpdateFilter,
-                                    onBrightnessChanged = onUpdateBrightness,
-                                    onResetFilters = onResetFilters
-                                )
-                            }
-                        }
-
-                        EditorTool.TRANSITION -> {
-                            item {
-                                EditorTransitionCard(
-                                    segment = segment,
-                                    canMerge = project.hasPlayableStream && exportProgress !is ExportProgressState.Exporting,
-                                    onSelectStyle = onUpdateTransitionStyle,
-                                    onSelectDuration = onUpdateTransitionDuration,
-                                    onMergeAllClips = onMergeAllClipsWithTransitions
-                                )
-                            }
-                        }
-
-                        EditorTool.HOOK, EditorTool.SUBTITLE -> {
-                            item {
-                                EditorHookSubtitleCard(
-                                    segment = segment,
-                                    editorState = editorState,
-                                    onToggleIntroHook = onToggleIntroHook,
-                                    onUpdateHookDuration = onUpdateHookDuration,
-                                    onUpdateHookStyle = onUpdateHookStyle,
-                                    onGenerateVisualHook = onGenerateVisualHook,
+                                    onUpdateTransitionStyle = onUpdateTransitionStyle,
+                                    onUpdateTransitionDuration = onUpdateTransitionDuration,
+                                    onMergeAllClipsWithTransitions = onMergeAllClipsWithTransitions,
                                     onUpdateHook = onUpdateHook,
                                     onUpdateCaption = onUpdateCaption,
                                     onRegenerateCaption = onRegenerateCaption,
                                     onGenerateSubtitles = onGenerateSubtitles,
                                     onUpdateSubtitleCue = onUpdateSubtitleCue,
                                     onAddSubtitleCue = onAddSubtitleCue,
-                                    onRemoveSubtitleCue = onRemoveSubtitleCue
-                                )
-                            }
-                        }
-                    }
-
-                    // Bottom primary purple gradient CTA -> Simpan Langsung ke Galeri HP + Atur Resolusi & Queue
-                    item {
-                        val isExportingNow = exportProgress is ExportProgressState.Exporting
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(54.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable(enabled = !isExportingNow) {
-                                        onSaveChanges()
-                                        if (project.hasPlayableStream) {
-                                            onSaveDirectToGallery(segment, project.sourceUri)
-                                        } else {
-                                            launchAttachLocalVideo()
-                                        }
-                                    }
-                                    .testTag("editor_save_video_button")
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            if (isExportingNow) {
-                                                Brush.horizontalGradient(
-                                                    listOf(
-                                                        Color(0xFF4B3D70),
-                                                        Color(0xFF3E355E)
-                                                    )
-                                                )
-                                            } else {
-                                                ActionButtonGradient
-                                            }
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        if (isExportingNow) {
-                                            CircularProgressIndicator(
-                                                color = Color.White,
-                                                strokeWidth = 2.dp,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Filled.Download,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        Text(
-                                            text = if (isExportingNow) {
-                                                val pct = (exportProgress as? ExportProgressState.Exporting)?.progressPercent ?: 0
-                                                "Menyimpan ke Galeri HP ($pct%)…"
-                                            } else if (project.hasPlayableStream) {
-                                                stringResource(R.string.editor_save_video_cta)
-                                            } else {
-                                                stringResource(R.string.studio_pick_video)
-                                            },
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = Color.White
-                                        )
-                                    }
-                                }
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    onSaveChanges()
-                                    onOpenExportSettings()
-                                },
-                                border = BorderStroke(1.dp, NeonPurple.copy(alpha = 0.7f)),
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                                    .testTag("editor_open_export_settings_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AspectRatio,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = stringResource(R.string.editor_export_clip),
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                    onRemoveSubtitleCue = onRemoveSubtitleCue,
+                                    onShiftSubtitleCueTiming = onShiftSubtitleCueTiming,
+                                    onClearAllSubtitleCues = onClearAllSubtitleCues,
+                                    onUpdateSubtitleTextColor = onUpdateSubtitleTextColor,
+                                    onUpdateSubtitleBgColor = onUpdateSubtitleBgColor,
+                                    onUpdateSubtitleBgAlpha = onUpdateSubtitleBgAlpha,
+                                    onUpdateSubtitlePosition = onUpdateSubtitlePosition,
+                                    onExportSubtitleSrt = onExportSubtitleSrt,
+                                    onSaveAsSrt = {
+                                        val safeName = segment.title.ifBlank { "aldi_clip" }
+                                            .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                                        runCatching { createSrtDocumentLauncher.launch("$safeName.srt") }
+                                    },
+                                    onShareSrt = launchShareSrt
                                 )
                             }
 
-                            OutlinedButton(
-                                onClick = {
-                                    onSaveChanges()
-                                    onEnqueueForBackgroundExport()
-                                },
-                                enabled = project.hasPlayableStream,
-                                border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                                    .testTag("editor_enqueue_export_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.QueuePlayNext,
-                                    contentDescription = null,
-                                    tint = FuturisticCyan,
-                                    modifier = Modifier.size(18.dp)
+                            item {
+                                ProTimelineDock(
+                                    segments = projectSegments,
+                                    activeSegment = segment,
+                                    totalDurationMs = project.durationMs.coerceAtLeast(2_000L),
+                                    thumbnails = editorState.thumbnails,
+                                    onSelectClip = onSwitchClip,
+                                    onAddClip = onAddClip,
+                                    onDuplicateClip = onDuplicateClip,
+                                    onDeleteClip = onDeleteClip,
+                                    onOpenMusicTool = { activeTool = EditorTool.AUDIO },
+                                    onOpenHookTool = { activeTool = EditorTool.HOOK }
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = stringResource(R.string.export_queue_enqueue_cta),
-                                    color = FuturisticCyan,
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            }
+
+                            item {
+                                EditorBottomExportActions(
+                                    project = project,
+                                    segment = segment,
+                                    exportProgress = exportProgress,
+                                    onSaveChanges = onSaveChanges,
+                                    onSaveDirectToGallery = onSaveDirectToGallery,
+                                    onAttachLocalVideo = launchAttachLocalVideo,
+                                    onOpenExportSettings = onOpenExportSettings,
+                                    onEnqueueForBackgroundExport = onEnqueueForBackgroundExport
                                 )
                             }
                         }
@@ -625,39 +656,50 @@ fun ClipEditorScreen(
 }
 
 @Composable
-private fun EditorToolsGridCard(
+private fun ProEditorLeftRail(
     activeTool: EditorTool,
-    onToolSelected: (EditorTool) -> Unit
+    onToolSelected: (EditorTool) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val row1 = listOf(
-        EditorTool.TRIM to Icons.Filled.ContentCut,
-        EditorTool.AUDIO to Icons.Filled.MusicNote,
-        EditorTool.HOOK to Icons.Filled.Title,
-        EditorTool.SUBTITLE to Icons.Filled.Subtitles
-    )
-    val row2 = listOf(
-        EditorTool.RATIO to Icons.Filled.AspectRatio,
-        EditorTool.FILTER to Icons.Filled.Palette,
-        EditorTool.BRIGHTNESS to Icons.Filled.Brightness6,
-        EditorTool.TRANSITION to Icons.Filled.Compare
-    )
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(row1, row2).forEach { rowTools ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        EditorTool.entries.forEach { tool ->
+            val selected = tool == activeTool
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (selected) NeonPurple.copy(alpha = 0.28f) else Color.Transparent,
+                border = if (selected) BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.8f)) else null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onToolSelected(tool) }
+                    .testTag("editor_tool_${tool.tagKey}")
             ) {
-                rowTools.forEach { (tool, icon) ->
-                    val selected = tool == activeTool
-                    EditorToolTile(
-                        label = tool.label,
-                        icon = icon,
-                        selected = selected,
-                        onClick = { onToolSelected(tool) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("editor_tool_${tool.name.lowercase()}")
+                Column(
+                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = tool.icon,
+                        contentDescription = tool.railLabel,
+                        tint = if (selected) FuturisticCyan else Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = tool.railLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = if (selected) Color.White else Color.White.copy(alpha = 0.68f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -666,77 +708,422 @@ private fun EditorToolsGridCard(
 }
 
 @Composable
-private fun EditorToolTile(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun EditorStagePreviewBlock(
+    project: ClipProject,
+    segment: ClipSegment,
+    onAttachLocalVideo: () -> Unit,
+    onOpenDocuments: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) Color.Transparent else CosmicSurface,
-        border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) FuturisticCyan.copy(alpha = 0.85f) else CosmicOutline
-        ),
-        modifier = modifier
-            .height(68.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (selected) {
-                        Modifier.background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    NeonPurple.copy(alpha = 0.34f),
-                                    FuturisticCyan.copy(alpha = 0.14f)
-                                )
-                            )
-                        )
-                    } else {
-                        Modifier
-                    }
-                )
-        ) {
-            Column(
+    if (project.hasPlayableStream) {
+        VideoClipPlayerPreview(
+            videoUri = Uri.parse(project.sourceUri),
+            aspectRatio = segment.aspectRatio,
+            startMs = segment.startMs,
+            endMs = segment.endMs,
+            videoFilter = segment.videoFilter,
+            brightness = segment.brightness,
+            overlayHook = segment.hookLine,
+            subtitleCues = segment.subtitleCues,
+            showCaptionOverlay = segment.showSubtitles,
+            showIntroHook = segment.showIntroHook,
+            hookDurationMs = segment.hookDurationMs,
+            hookOverlayStyle = segment.hookOverlayStyle,
+            transitionStyle = segment.transitionStyle,
+            transitionDurationMs = segment.transitionDurationMs,
+            selectedMusicTitle = segment.selectedMusicTitle,
+            includeWatermark = segment.includeWatermark,
+            subtitleTextColorHex = segment.subtitleTextColorHex,
+            subtitleBgColorHex = segment.subtitleBgColorHex,
+            subtitleBgAlpha = segment.subtitleBgAlpha,
+            subtitlePosition = segment.subtitlePosition,
+            showProTransportBar = true
+        )
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SocialLinkPreviewCard(
+                title = project.title,
+                platformName = project.sourcePlatformName ?: "Sosial Media",
+                authorName = project.authorName,
+                thumbnailUrl = project.thumbnailUrl,
+                statusNote = "Untuk merender video di perangkat, buka tautan asli atau tautkan file video lokal / URL stream langsung (.mp4/.m3u8).",
+                onAttachLocalVideo = onAttachLocalVideo,
+                originalUrl = project.sourceUri,
+                resolvedUrl = project.sourceUri
+            )
+            OutlinedButton(
+                onClick = onOpenDocuments,
+                border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("editor_attach_document_button")
             ) {
                 Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = if (selected) FuturisticCyan else Color.White,
-                    modifier = Modifier.size(20.dp)
+                    imageVector = Icons.Filled.FolderOpen,
+                    contentDescription = null,
+                    tint = FuturisticCyan,
+                    modifier = Modifier.size(18.dp)
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Pilih File / Folder (Downloads)", color = FuturisticCyan)
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickRatioAndFormatStrip(
+    segment: ClipSegment,
+    onUpdateAspectRatio: (AspectRatioPreset) -> Unit,
+    onUpdateContainerFormat: (ExportContainerFormat) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AspectRatioPreset.entries.forEach { preset ->
+            val selected = segment.aspectRatio == preset
+            FilterChip(
+                selected = selected,
+                onClick = { onUpdateAspectRatio(preset) },
+                label = {
+                    Text(
+                        text = preset.label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = FuturisticBlue.copy(alpha = 0.35f),
+                    selectedLabelColor = Color.White,
+                    containerColor = CosmicSurface,
+                    labelColor = Color.White.copy(alpha = 0.78f)
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selected,
+                    selectedBorderColor = FuturisticCyan,
+                    borderColor = CosmicOutline
+                ),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("quick_ratio_${preset.name.lowercase()}")
+            )
+        }
+
+        Spacer(modifier = Modifier.width(4.dp))
+
+        ExportContainerFormat.entries.forEach { fmt ->
+            val selected = segment.containerFormat == fmt
+            FilterChip(
+                selected = selected,
+                onClick = { onUpdateContainerFormat(fmt) },
+                label = {
+                    Text(
+                        text = fmt.shortLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = if (fmt.isExperimental) NeonMagenta.copy(alpha = 0.35f) else NeonPurple.copy(alpha = 0.35f),
+                    selectedLabelColor = Color.White,
+                    containerColor = CosmicSurface,
+                    labelColor = Color.White.copy(alpha = 0.78f)
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selected,
+                    selectedBorderColor = if (fmt.isExperimental) NeonMagenta else FuturisticCyan,
+                    borderColor = CosmicOutline
+                ),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("quick_container_${fmt.name.lowercase()}")
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContextualToolPanel(
+    activeTool: EditorTool,
+    project: ClipProject,
+    segment: ClipSegment,
+    editorState: EditorUiState,
+    canMerge: Boolean,
+    onUpdateTrim: (Long, Long) -> Unit,
+    onUpdateAspectRatio: (AspectRatioPreset) -> Unit,
+    onUpdateContainerFormat: (ExportContainerFormat) -> Unit,
+    onUpdateFilter: (VideoFilterPreset) -> Unit,
+    onUpdateBrightness: (Float) -> Unit,
+    onResetFilters: () -> Unit,
+    onToggleSubtitles: (Boolean) -> Unit,
+    onToggleIncludeAudio: (Boolean) -> Unit,
+    onToggleWatermark: (Boolean) -> Unit,
+    onToggleIntroHook: (Boolean) -> Unit,
+    onUpdateHookDuration: (Long) -> Unit,
+    onUpdateHookStyle: (HookOverlayStyle) -> Unit,
+    onGenerateVisualHook: () -> Unit,
+    onAnalyzeAudioMusic: () -> Unit,
+    onSelectMusicTrack: (MusicTrackRecommendation?) -> Unit,
+    onSelectCustomMusicUrl: (String) -> Unit,
+    onToggleMusicPreview: (MusicTrackRecommendation) -> Unit,
+    onUpdateMusicVolume: (Float) -> Unit,
+    onUpdateTransitionStyle: (VideoTransitionStyle) -> Unit,
+    onUpdateTransitionDuration: (Long) -> Unit,
+    onMergeAllClipsWithTransitions: () -> Unit,
+    onUpdateHook: (String) -> Unit,
+    onUpdateCaption: (String) -> Unit,
+    onRegenerateCaption: (CaptionTone) -> Unit,
+    onGenerateSubtitles: () -> Unit,
+    onUpdateSubtitleCue: (Int, String) -> Unit,
+    onAddSubtitleCue: () -> Unit,
+    onRemoveSubtitleCue: (Int) -> Unit,
+    onShiftSubtitleCueTiming: (Int, Long, Long) -> Unit,
+    onClearAllSubtitleCues: () -> Unit,
+    onUpdateSubtitleTextColor: (String) -> Unit,
+    onUpdateSubtitleBgColor: (String) -> Unit,
+    onUpdateSubtitleBgAlpha: (Float) -> Unit,
+    onUpdateSubtitlePosition: (SubtitlePosition) -> Unit,
+    onExportSubtitleSrt: () -> Unit,
+    onSaveAsSrt: () -> Unit,
+    onShareSrt: () -> Unit
+) {
+    when (activeTool) {
+        EditorTool.TRIM -> {
+            EditorTrimCard(
+                segment = segment,
+                totalDurationMs = project.durationMs.coerceAtLeast(2_000L),
+                thumbnails = editorState.thumbnails,
+                onUpdateTrim = onUpdateTrim
+            )
+        }
+
+        EditorTool.AUDIO -> {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                AudioSpectrumVisualizerCard(
+                    audioAnalysis = editorState.audioAnalysis,
+                    selectedMusicTitle = segment.selectedMusicTitle,
+                    audioMoodLabel = segment.audioMoodLabel,
+                    audioBpm = segment.audioBpm,
+                    includeAudio = segment.includeAudio,
+                    onToggleIncludeAudio = onToggleIncludeAudio
+                )
+                EditorAiMusicCard(
+                    segment = segment,
+                    editorState = editorState,
+                    onAnalyzeAudioMusic = onAnalyzeAudioMusic,
+                    onSelectMusicTrack = onSelectMusicTrack,
+                    onSelectCustomMusicUrl = onSelectCustomMusicUrl,
+                    onToggleMusicPreview = onToggleMusicPreview,
+                    onUpdateMusicVolume = onUpdateMusicVolume,
+                    onToggleIncludeAudio = onToggleIncludeAudio
+                )
+            }
+        }
+
+        EditorTool.RATIO -> {
+            EditorRatioAudioCard(
+                segment = segment,
+                onUpdateAspectRatio = onUpdateAspectRatio,
+                onUpdateContainerFormat = onUpdateContainerFormat,
+                onToggleIncludeAudio = onToggleIncludeAudio,
+                onToggleSubtitles = onToggleSubtitles,
+                onToggleWatermark = onToggleWatermark
+            )
+        }
+
+        EditorTool.FILTER -> {
+            AiColorGradingCard(
+                selectedFilter = segment.videoFilter,
+                brightness = segment.brightness,
+                onFilterSelected = onUpdateFilter,
+                onBrightnessChanged = onUpdateBrightness,
+                onResetFilters = onResetFilters
+            )
+        }
+
+        EditorTool.TRANSITION -> {
+            EditorTransitionCard(
+                segment = segment,
+                canMerge = canMerge,
+                onSelectStyle = onUpdateTransitionStyle,
+                onSelectDuration = onUpdateTransitionDuration,
+                onMergeAllClips = onMergeAllClipsWithTransitions
+            )
+        }
+
+        EditorTool.SUBTITLE -> {
+            SubtitleStudioCard(
+                segment = segment,
+                editorState = editorState,
+                onToggleSubtitles = onToggleSubtitles,
+                onGenerateSubtitles = onGenerateSubtitles,
+                onAddSubtitleCue = onAddSubtitleCue,
+                onUpdateSubtitleCue = onUpdateSubtitleCue,
+                onRemoveSubtitleCue = onRemoveSubtitleCue,
+                onShiftSubtitleCueTiming = onShiftSubtitleCueTiming,
+                onClearAllSubtitleCues = onClearAllSubtitleCues,
+                onUpdateSubtitleTextColor = onUpdateSubtitleTextColor,
+                onUpdateSubtitleBgColor = onUpdateSubtitleBgColor,
+                onUpdateSubtitleBgAlpha = onUpdateSubtitleBgAlpha,
+                onUpdateSubtitlePosition = onUpdateSubtitlePosition,
+                onExportSubtitleSrt = onExportSubtitleSrt,
+                onSaveAsSrt = onSaveAsSrt,
+                onShareSrt = onShareSrt
+            )
+        }
+
+        EditorTool.HOOK -> {
+            EditorHookAiCard(
+                segment = segment,
+                editorState = editorState,
+                onToggleIntroHook = onToggleIntroHook,
+                onUpdateHookDuration = onUpdateHookDuration,
+                onUpdateHookStyle = onUpdateHookStyle,
+                onGenerateVisualHook = onGenerateVisualHook,
+                onUpdateHook = onUpdateHook,
+                onUpdateCaption = onUpdateCaption,
+                onRegenerateCaption = onRegenerateCaption
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditorBottomExportActions(
+    project: ClipProject,
+    segment: ClipSegment,
+    exportProgress: ExportProgressState,
+    onSaveChanges: () -> Unit,
+    onSaveDirectToGallery: (ClipSegment, String) -> Unit,
+    onAttachLocalVideo: () -> Unit,
+    onOpenExportSettings: () -> Unit,
+    onEnqueueForBackgroundExport: () -> Unit
+) {
+    val isExportingNow = exportProgress is ExportProgressState.Exporting
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(enabled = !isExportingNow) {
+                    onSaveChanges()
+                    if (project.hasPlayableStream) {
+                        onSaveDirectToGallery(segment, project.sourceUri)
+                    } else {
+                        onAttachLocalVideo()
+                    }
+                }
+                .testTag("editor_save_video_button")
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        if (isExportingNow) {
+                            Brush.horizontalGradient(listOf(Color(0xFF4B3D70), Color(0xFF3E355E)))
+                        } else {
+                            ActionButtonGradient
+                        }
                     ),
-                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isExportingNow) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Download,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Text(
+                        text = if (isExportingNow) {
+                            val pct = (exportProgress as? ExportProgressState.Exporting)?.progressPercent ?: 0
+                            "Menyimpan ${segment.containerFormat.shortLabel} ($pct%)…"
+                        } else if (project.hasPlayableStream) {
+                            "Simpan ${segment.containerFormat.shortLabel} ke Galeri HP"
+                        } else {
+                            stringResource(R.string.studio_pick_video)
+                        },
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White
+                    )
+                }
             }
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 3.dp)
-                        .size(width = 18.dp, height = 3.dp)
-                        .clip(CircleShape)
-                        .background(FuturisticCyan)
-                )
-            }
+        }
+
+        OutlinedButton(
+            onClick = {
+                onSaveChanges()
+                onOpenExportSettings()
+            },
+            border = BorderStroke(1.dp, NeonPurple.copy(alpha = 0.7f)),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .testTag("editor_open_export_settings_button")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.AspectRatio,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.editor_export_clip),
+                color = Color.White,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+            )
+        }
+
+        OutlinedButton(
+            onClick = {
+                onSaveChanges()
+                onEnqueueForBackgroundExport()
+            },
+            enabled = project.hasPlayableStream,
+            border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .testTag("editor_enqueue_export_button")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.QueuePlayNext,
+                contentDescription = null,
+                tint = FuturisticCyan,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.export_queue_enqueue_cta),
+                color = FuturisticCyan,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+            )
         }
     }
 }
@@ -764,7 +1151,8 @@ private fun EditorTrimCard(
             ) {
                 Text(
                     text = stringResource(R.string.editor_trim_timeline),
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White
                 )
                 Surface(
                     shape = RoundedCornerShape(8.dp),
@@ -849,6 +1237,7 @@ private fun EditorTrimCard(
 private fun EditorRatioAudioCard(
     segment: ClipSegment,
     onUpdateAspectRatio: (AspectRatioPreset) -> Unit,
+    onUpdateContainerFormat: (ExportContainerFormat) -> Unit,
     onToggleIncludeAudio: (Boolean) -> Unit,
     onToggleSubtitles: (Boolean) -> Unit,
     onToggleWatermark: (Boolean) -> Unit
@@ -864,7 +1253,8 @@ private fun EditorRatioAudioCard(
         ) {
             Text(
                 text = stringResource(R.string.editor_aspect_ratio),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = Color.White
             )
             Row(
                 modifier = Modifier
@@ -877,7 +1267,32 @@ private fun EditorRatioAudioCard(
                         selected = segment.aspectRatio == preset,
                         onClick = { onUpdateAspectRatio(preset) },
                         label = { Text(preset.label) },
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("editor_ratio_${preset.name.lowercase()}")
+                    )
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.export_settings_container_format),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = Color.White
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ExportContainerFormat.entries.forEach { format ->
+                    val selected = segment.containerFormat == format
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onUpdateContainerFormat(format) },
+                        label = { Text(format.label) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("editor_container_${format.name.lowercase()}")
                     )
                 }
             }
@@ -968,6 +1383,670 @@ private fun EditorRatioAudioCard(
                         .minimumInteractiveComponentSize()
                         .testTag("editor_watermark_brand_chip")
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubtitleStudioCard(
+    segment: ClipSegment,
+    editorState: EditorUiState,
+    onToggleSubtitles: (Boolean) -> Unit,
+    onGenerateSubtitles: () -> Unit,
+    onAddSubtitleCue: () -> Unit,
+    onUpdateSubtitleCue: (Int, String) -> Unit,
+    onRemoveSubtitleCue: (Int) -> Unit,
+    onShiftSubtitleCueTiming: (Int, Long, Long) -> Unit,
+    onClearAllSubtitleCues: () -> Unit,
+    onUpdateSubtitleTextColor: (String) -> Unit,
+    onUpdateSubtitleBgColor: (String) -> Unit,
+    onUpdateSubtitleBgAlpha: (Float) -> Unit,
+    onUpdateSubtitlePosition: (SubtitlePosition) -> Unit,
+    onExportSubtitleSrt: () -> Unit,
+    onSaveAsSrt: () -> Unit,
+    onShareSrt: () -> Unit
+) {
+    val textSwatches = listOf("#FFFFFF", "#00D4FF", "#FACC15", "#EC4899", "#34D399")
+    val bgSwatches = listOf("#0B0E14", "#1E103C", "#082F49", "#FFFFFF")
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = CosmicSurface),
+        border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.45f)),
+        modifier = Modifier.testTag("subtitle_studio_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Subtitles,
+                        contentDescription = null,
+                        tint = FuturisticCyan
+                    )
+                    Text(
+                        text = stringResource(R.string.editor_subtitles_list_title),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White
+                    )
+                }
+                Switch(
+                    checked = segment.showSubtitles,
+                    onCheckedChange = onToggleSubtitles,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = NeonPurple
+                    ),
+                    modifier = Modifier.testTag("subtitle_studio_toggle_switch")
+                )
+            }
+
+            // Generate AI + Manual Add + Clear All
+            Button(
+                onClick = onGenerateSubtitles,
+                enabled = !editorState.isGeneratingSubtitles,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = NeonPurple.copy(alpha = 0.28f),
+                    contentColor = Color.White
+                ),
+                border = BorderStroke(1.dp, NeonPurple),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("generate_subtitles_button")
+            ) {
+                if (editorState.isGeneratingSubtitles) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Subtitles,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.size(8.dp))
+                Text(
+                    text = if (editorState.isGeneratingSubtitles) {
+                        stringResource(R.string.editor_generating_subtitles)
+                    } else {
+                        stringResource(R.string.editor_generate_subtitles)
+                    }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onAddSubtitleCue,
+                    border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("add_manual_subtitle_cue_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = null,
+                        tint = FuturisticCyan,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("Tambah Baris", color = FuturisticCyan, maxLines = 1)
+                }
+
+                OutlinedButton(
+                    onClick = onClearAllSubtitleCues,
+                    enabled = segment.subtitleCues.isNotEmpty(),
+                    border = BorderStroke(1.dp, CosmicOutline),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("clear_subtitles_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.editor_subtitle_clear_all),
+                        color = Color.White.copy(alpha = 0.85f),
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // Multi-line cue editor with start/end timing shift + delete
+            if (segment.subtitleCues.isNotEmpty()) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("editor_subtitles_list")
+                ) {
+                    segment.subtitleCues.forEachIndexed { index, cue ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = CosmicSurfaceElevated,
+                            border = BorderStroke(1.dp, CosmicOutline.copy(alpha = 0.8f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "#${index + 1} • ${formatTimecode(cue.startMs)} – ${formatTimecode(cue.endMs)}",
+                                        style = MonoTimecodeStyle,
+                                        color = FuturisticCyan
+                                    )
+                                    IconButton(
+                                        onClick = { onRemoveSubtitleCue(index) },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("remove_subtitle_cue_$index")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = "Hapus baris subtitle",
+                                            tint = Color.White.copy(alpha = 0.8f)
+                                        )
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = cue.text,
+                                    onValueChange = { onUpdateSubtitleCue(index, it) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    minLines = 1,
+                                    maxLines = 3,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("subtitle_cue_input_$index")
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { onShiftSubtitleCueTiming(index, -500L, 0L) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("shift_cue_start_minus_$index")
+                                    ) { Text("Awal -0.5s", style = MaterialTheme.typography.labelSmall) }
+                                    OutlinedButton(
+                                        onClick = { onShiftSubtitleCueTiming(index, 500L, 0L) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("shift_cue_start_plus_$index")
+                                    ) { Text("Awal +0.5s", style = MaterialTheme.typography.labelSmall) }
+                                    OutlinedButton(
+                                        onClick = { onShiftSubtitleCueTiming(index, 0L, -500L) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("shift_cue_end_minus_$index")
+                                    ) { Text("Akhir -0.5s", style = MaterialTheme.typography.labelSmall) }
+                                    OutlinedButton(
+                                        onClick = { onShiftSubtitleCueTiming(index, 0L, 500L) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("shift_cue_end_plus_$index")
+                                    ) { Text("Akhir +0.5s", style = MaterialTheme.typography.labelSmall) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Subtitle Appearance: Text Color, Background Color, Transparency, Position
+            Text(
+                text = stringResource(R.string.editor_subtitle_style_section),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = FuturisticCyan
+            )
+
+            Text(
+                text = stringResource(R.string.editor_subtitle_text_color),
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                textSwatches.forEach { hex ->
+                    val selected = segment.subtitleTextColorHex.equals(hex, ignoreCase = true)
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(parseSubtitleHexColor(hex, Color.White))
+                            .border(
+                                width = if (selected) 2.5.dp else 1.dp,
+                                color = if (selected) FuturisticCyan else CosmicOutline,
+                                shape = CircleShape
+                            )
+                            .clickable { onUpdateSubtitleTextColor(hex) }
+                            .testTag("subtitle_text_color_${hex.removePrefix("#")}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Warna teks $hex",
+                                tint = if (hex == "#FFFFFF" || hex == "#FACC15") Color.Black else Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.editor_subtitle_bg_color),
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                bgSwatches.forEach { hex ->
+                    val selected = segment.subtitleBgColorHex.equals(hex, ignoreCase = true)
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(parseSubtitleHexColor(hex, Color(0xFF0B0E14)))
+                            .border(
+                                width = if (selected) 2.5.dp else 1.dp,
+                                color = if (selected) FuturisticCyan else CosmicOutline,
+                                shape = CircleShape
+                            )
+                            .clickable { onUpdateSubtitleBgColor(hex) }
+                            .testTag("subtitle_bg_color_${hex.removePrefix("#")}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Warna latar $hex",
+                                tint = if (hex == "#FFFFFF") Color.Black else Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.editor_subtitle_bg_alpha),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "${(segment.subtitleBgAlpha * 100).toInt()}%",
+                        style = MonoTimecodeStyle,
+                        color = FuturisticCyan
+                    )
+                }
+                Slider(
+                    value = segment.subtitleBgAlpha,
+                    onValueChange = onUpdateSubtitleBgAlpha,
+                    valueRange = 0f..1f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = FuturisticCyan,
+                        activeTrackColor = NeonPurple
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("subtitle_bg_alpha_slider")
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.editor_subtitle_position),
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SubtitlePosition.entries.forEach { pos ->
+                    FilterChip(
+                        selected = segment.subtitlePosition == pos,
+                        onClick = { onUpdateSubtitlePosition(pos) },
+                        label = { Text(pos.label) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("subtitle_position_${pos.name.lowercase()}")
+                    )
+                }
+            }
+
+            // Export .SRT Actions
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onExportSubtitleSrt,
+                    enabled = segment.subtitleCues.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FuturisticBlue,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("export_srt_downloads_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SaveAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.editor_subtitle_export_srt),
+                        maxLines = 1,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onSaveAsSrt,
+                    enabled = segment.subtitleCues.isNotEmpty(),
+                    border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("export_srt_picker_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.FolderOpen,
+                        contentDescription = null,
+                        tint = FuturisticCyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.editor_subtitle_save_as_srt),
+                        color = FuturisticCyan,
+                        maxLines = 1,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onShareSrt,
+                    enabled = segment.subtitleCues.isNotEmpty(),
+                    border = BorderStroke(1.dp, NeonPurple.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("share_srt_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Share,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.editor_subtitle_share_srt),
+                        color = Color.White,
+                        maxLines = 1,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorHookAiCard(
+    segment: ClipSegment,
+    editorState: EditorUiState,
+    onToggleIntroHook: (Boolean) -> Unit,
+    onUpdateHookDuration: (Long) -> Unit,
+    onUpdateHookStyle: (HookOverlayStyle) -> Unit,
+    onGenerateVisualHook: () -> Unit,
+    onUpdateHook: (String) -> Unit,
+    onUpdateCaption: (String) -> Unit,
+    onRegenerateCaption: (CaptionTone) -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = CosmicSurface),
+        border = BorderStroke(1.dp, CosmicOutline)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.editor_hook_3s_section_title),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = FuturisticCyan
+            )
+
+            AiDemoNoticeBanner(compact = true)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.editor_hook_3s_toggle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = segment.showIntroHook,
+                    onCheckedChange = onToggleIntroHook,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = NeonPurple
+                    ),
+                    modifier = Modifier.testTag("toggle_intro_hook_switch")
+                )
+            }
+
+            Button(
+                onClick = onGenerateVisualHook,
+                enabled = !editorState.isGeneratingHook,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = NeonPurple,
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("generate_visual_hook_button")
+            ) {
+                if (editorState.isGeneratingHook) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(stringResource(R.string.editor_hook_3s_generating))
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(stringResource(R.string.editor_hook_3s_generate_cta))
+                }
+            }
+
+            editorState.hookRationale?.let { rationale ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = CosmicSurfaceElevated,
+                    border = BorderStroke(1.dp, NeonPurple.copy(alpha = 0.5f))
+                ) {
+                    Text(
+                        text = rationale,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FuturisticCyan,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.editor_hook_3s_duration_label),
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(2_000L to "2 Detik", 3_000L to "3 Detik (Standar)", 4_000L to "4 Detik").forEach { (durMs, label) ->
+                        FilterChip(
+                            selected = segment.hookDurationMs == durMs,
+                            onClick = { onUpdateHookDuration(durMs) },
+                            label = { Text(label) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.editor_hook_3s_style_label),
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HookOverlayStyle.entries.forEach { style ->
+                        FilterChip(
+                            selected = segment.hookOverlayStyle == style,
+                            onClick = { onUpdateHookStyle(style) },
+                            label = { Text(style.label) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.editor_hook_caption_section),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CaptionTone.entries.forEach { tone ->
+                    FilterChip(
+                        selected = segment.tone == tone,
+                        onClick = { onRegenerateCaption(tone) },
+                        label = { Text(tone.label) },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = segment.hookLine,
+                onValueChange = onUpdateHook,
+                label = { Text(stringResource(R.string.editor_hook_label)) },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("editor_hook_input")
+            )
+
+            OutlinedTextField(
+                value = segment.captionText,
+                onValueChange = onUpdateCaption,
+                label = { Text(stringResource(R.string.editor_caption_label)) },
+                minLines = 2,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("editor_caption_input")
+            )
+
+            OutlinedButton(
+                onClick = { onRegenerateCaption(segment.tone) },
+                enabled = !editorState.isRegeneratingCaption,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("regenerate_caption_button")
+            ) {
+                if (editorState.isRegeneratingCaption) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.size(8.dp))
+                Text(stringResource(R.string.editor_regenerate_caption))
             }
         }
     }
@@ -1249,7 +2328,6 @@ private fun EditorAiMusicCard(
                 }
             }
 
-            // Custom Audio URL ("Tambah URL Musik")
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = customAudioUrl,
@@ -1282,333 +2360,6 @@ private fun EditorAiMusicCard(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(stringResource(R.string.editor_music_custom_url_cta))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EditorHookSubtitleCard(
-    segment: ClipSegment,
-    editorState: EditorUiState,
-    onToggleIntroHook: (Boolean) -> Unit,
-    onUpdateHookDuration: (Long) -> Unit,
-    onUpdateHookStyle: (HookOverlayStyle) -> Unit,
-    onGenerateVisualHook: () -> Unit,
-    onUpdateHook: (String) -> Unit,
-    onUpdateCaption: (String) -> Unit,
-    onRegenerateCaption: (CaptionTone) -> Unit,
-    onGenerateSubtitles: () -> Unit,
-    onUpdateSubtitleCue: (Int, String) -> Unit,
-    onAddSubtitleCue: () -> Unit = {},
-    onRemoveSubtitleCue: (Int) -> Unit = {}
-) {
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = CosmicSurface),
-        border = BorderStroke(1.dp, CosmicOutline)
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.editor_hook_3s_section_title),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = FuturisticCyan
-            )
-
-            AiDemoNoticeBanner(compact = true)
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.editor_hook_3s_toggle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                Switch(
-                    checked = segment.showIntroHook,
-                    onCheckedChange = onToggleIntroHook,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = NeonPurple
-                    ),
-                    modifier = Modifier.testTag("toggle_intro_hook_switch")
-                )
-            }
-
-            Button(
-                onClick = onGenerateVisualHook,
-                enabled = !editorState.isGeneratingHook,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = NeonPurple,
-                    contentColor = Color.White
-                ),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .testTag("generate_visual_hook_button")
-            ) {
-                if (editorState.isGeneratingHook) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = Color.White
-                    )
-                    Spacer(modifier = Modifier.size(8.dp))
-                    Text(stringResource(R.string.editor_hook_3s_generating))
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.AutoAwesome,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.size(8.dp))
-                    Text(stringResource(R.string.editor_hook_3s_generate_cta))
-                }
-            }
-
-            editorState.hookRationale?.let { rationale ->
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = CosmicSurfaceElevated,
-                    border = BorderStroke(1.dp, NeonPurple.copy(alpha = 0.5f))
-                ) {
-                    Text(
-                        text = rationale,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = FuturisticCyan,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = stringResource(R.string.editor_hook_3s_duration_label),
-                    style = MaterialTheme.typography.labelLarge
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(2_000L to "2 Detik", 3_000L to "3 Detik (Standar)", 4_000L to "4 Detik").forEach { (durMs, label) ->
-                        FilterChip(
-                            selected = segment.hookDurationMs == durMs,
-                            onClick = { onUpdateHookDuration(durMs) },
-                            label = { Text(label) },
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        )
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = stringResource(R.string.editor_hook_3s_style_label),
-                    style = MaterialTheme.typography.labelLarge
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    HookOverlayStyle.entries.forEach { style ->
-                        FilterChip(
-                            selected = segment.hookOverlayStyle == style,
-                            onClick = { onUpdateHookStyle(style) },
-                            label = { Text(style.label) },
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        )
-                    }
-                }
-            }
-
-            Text(
-                text = stringResource(R.string.editor_hook_caption_section),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CaptionTone.entries.forEach { tone ->
-                    FilterChip(
-                        selected = segment.tone == tone,
-                        onClick = { onRegenerateCaption(tone) },
-                        label = { Text(tone.label) },
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    )
-                }
-            }
-
-            OutlinedTextField(
-                value = segment.hookLine,
-                onValueChange = onUpdateHook,
-                label = { Text(stringResource(R.string.editor_hook_label)) },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("editor_hook_input")
-            )
-
-            OutlinedTextField(
-                value = segment.captionText,
-                onValueChange = onUpdateCaption,
-                label = { Text(stringResource(R.string.editor_caption_label)) },
-                minLines = 2,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("editor_caption_input")
-            )
-
-            OutlinedButton(
-                onClick = { onRegenerateCaption(segment.tone) },
-                enabled = !editorState.isRegeneratingCaption,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .testTag("regenerate_caption_button")
-            ) {
-                if (editorState.isRegeneratingCaption) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.AutoAwesome,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.size(8.dp))
-                Text(stringResource(R.string.editor_regenerate_caption))
-            }
-
-            Button(
-                onClick = onGenerateSubtitles,
-                enabled = !editorState.isGeneratingSubtitles,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = NeonPurple.copy(alpha = 0.25f),
-                    contentColor = Color.White
-                ),
-                border = BorderStroke(1.dp, NeonPurple),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .testTag("generate_subtitles_button")
-            ) {
-                if (editorState.isGeneratingSubtitles) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = Color.White
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.Subtitles,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.size(8.dp))
-                Text(
-                    text = if (editorState.isGeneratingSubtitles) {
-                        stringResource(R.string.editor_generating_subtitles)
-                    } else {
-                        stringResource(R.string.editor_generate_subtitles)
-                    }
-                )
-            }
-
-            OutlinedButton(
-                onClick = onAddSubtitleCue,
-                border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.65f)),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .testTag("add_manual_subtitle_cue_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = null,
-                    tint = FuturisticCyan,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.size(8.dp))
-                Text("Tambah Baris Subtitle Manual", color = FuturisticCyan)
-            }
-
-            if (segment.subtitleCues.isNotEmpty()) {
-                Text(
-                    text = stringResource(R.string.editor_subtitles_list_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = FuturisticCyan
-                )
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("editor_subtitles_list")
-                ) {
-                    segment.subtitleCues.forEachIndexed { index, cue ->
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = CosmicSurfaceElevated
-                                ) {
-                                    Text(
-                                        text = "${formatTimecode(cue.startMs)} – ${formatTimecode(cue.endMs)}",
-                                        style = MonoTimecodeStyle,
-                                        color = FuturisticCyan,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onRemoveSubtitleCue(index) },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("remove_subtitle_cue_$index")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.DeleteOutline,
-                                        contentDescription = "Hapus baris subtitle",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            OutlinedTextField(
-                                value = cue.text,
-                                onValueChange = { onUpdateSubtitleCue(index, it) },
-                                shape = RoundedCornerShape(12.dp),
-                                minLines = 1,
-                                maxLines = 3,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("subtitle_cue_input_$index")
-                            )
-                        }
-                    }
                 }
             }
         }

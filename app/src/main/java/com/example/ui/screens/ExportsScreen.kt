@@ -259,6 +259,17 @@ private fun ExportedClipCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = clip.containerFormat.shortLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                         if (!clip.galleryUri.isNullOrBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
@@ -363,7 +374,7 @@ private fun ExportedClipCard(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.size(4.dp))
-                        Text("Unduh MP4")
+                        Text("Unduh ${clip.containerFormat.shortLabel}")
                     }
                 }
             }

@@ -5,9 +5,11 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
+import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -19,14 +21,19 @@ import android.util.Log
 import android.util.LruCache
 import androidx.annotation.OptIn
 import androidx.core.content.FileProvider
+import androidx.media3.common.C
 import androidx.media3.common.Effect
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Metadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Presentation
+import androidx.media3.muxer.MuxerException
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultDecoderFactory
 import androidx.media3.transformer.EditedMediaItem
@@ -35,14 +42,17 @@ import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExoPlayerAssetLoader
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Muxer
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.example.data.network.UrlSecurityValidator
 import com.example.domain.model.AspectRatioPreset
 import com.example.domain.model.ClipSegment
+import com.example.domain.model.ExportContainerFormat
 import com.example.domain.model.ExportQuality
 import com.example.domain.model.ExportedClip
 import com.example.domain.model.VideoMetadata
+import com.google.common.collect.ImmutableList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -52,6 +62,8 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -805,6 +817,12 @@ class VideoMediaProcessor(private val context: Context) {
         onProgress: (Int) -> Unit,
         onTransformerCreated: (Transformer) -> Unit
     ) {
+        val container = segment.containerFormat
+        val primaryVideoMime = if (container == ExportContainerFormat.WEBM_EXPERIMENTAL) {
+            MimeTypes.VIDEO_VP8
+        } else {
+            null
+        }
         val fullItem = buildClipEditedMediaItem(
             targetUri = targetUri,
             segment = segment,
@@ -823,7 +841,13 @@ class VideoMediaProcessor(private val context: Context) {
                 musicVolume = segment.musicVolume
             )
             try {
-                runTransformer(outputFile, onProgress, onTransformerCreated) { transformer ->
+                runTransformer(
+                    outputFile = outputFile,
+                    containerFormat = container,
+                    videoMimeOverride = primaryVideoMime,
+                    onProgress = onProgress,
+                    onTransformerCreated = onTransformerCreated
+                ) { transformer ->
                     transformer.start(musicComposition, outputFile.absolutePath)
                 }
                 return
@@ -836,7 +860,13 @@ class VideoMediaProcessor(private val context: Context) {
 
         // Tier 2: Full effects without background music mix
         try {
-            runTransformer(outputFile, onProgress, onTransformerCreated) { transformer ->
+            runTransformer(
+                outputFile = outputFile,
+                containerFormat = container,
+                videoMimeOverride = primaryVideoMime,
+                onProgress = onProgress,
+                onTransformerCreated = onTransformerCreated
+            ) { transformer ->
                 transformer.start(fullItem, outputFile.absolutePath)
             }
             return
@@ -859,7 +889,17 @@ class VideoMediaProcessor(private val context: Context) {
             includeOverlay = true
         )
         try {
-            runTransformer(outputFile, onProgress, onTransformerCreated) { transformer ->
+            runTransformer(
+                outputFile = outputFile,
+                containerFormat = container,
+                videoMimeOverride = if (container == ExportContainerFormat.WEBM_EXPERIMENTAL) {
+                    MimeTypes.VIDEO_VP9
+                } else {
+                    null
+                },
+                onProgress = onProgress,
+                onTransformerCreated = onTransformerCreated
+            ) { transformer ->
                 transformer.start(safeOverlayItem, outputFile.absolutePath)
             }
             return
@@ -869,16 +909,26 @@ class VideoMediaProcessor(private val context: Context) {
             if (outputFile.exists()) outputFile.delete()
         }
 
-        // Tier 4: Bare minimum trim + crop without overlays or GL shaders
+        // Tier 4: Bare minimum trim + crop without overlays or GL shaders (and video-only fallback for WebM if audio encoder rejects Vorbis/Opus)
         val basicItem = buildClipEditedMediaItem(
             targetUri = targetUri,
-            segment = segment,
+            segment = if (container == ExportContainerFormat.WEBM_EXPERIMENTAL) {
+                segment.copy(includeAudio = false)
+            } else {
+                segment
+            },
             qualityOverride = ExportQuality.HD_720P,
             includeFiltersAndTransitions = false,
             includeOverlay = false
         )
         try {
-            runTransformer(outputFile, onProgress, onTransformerCreated) { transformer ->
+            runTransformer(
+                outputFile = outputFile,
+                containerFormat = container,
+                videoMimeOverride = primaryVideoMime,
+                onProgress = onProgress,
+                onTransformerCreated = onTransformerCreated
+            ) { transformer ->
                 transformer.start(basicItem, outputFile.absolutePath)
             }
             return
@@ -917,7 +967,8 @@ class VideoMediaProcessor(private val context: Context) {
                 .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
                 .take(28)
                 .ifBlank { "clip" }
-            val outputFile = File(clipsDir, "${safeTitle}_${System.currentTimeMillis()}.mp4")
+            val ext = segment.containerFormat.extension
+            val outputFile = File(clipsDir, "${safeTitle}_${System.currentTimeMillis()}.$ext")
 
             try {
                 try {
@@ -953,7 +1004,11 @@ class VideoMediaProcessor(private val context: Context) {
                 }
 
                 val galleryUri = runCatching {
-                    saveFileToGallery(outputFile, segment.durationMs)
+                    saveFileToGallery(
+                        file = outputFile,
+                        durationMs = segment.durationMs,
+                        mimeType = segment.containerFormat.mimeType
+                    )
                 }.onFailure { err ->
                     Log.e("VideoMediaProcessor", "Gallery save skipped or needs retry", err)
                 }.getOrNull()
@@ -967,6 +1022,7 @@ class VideoMediaProcessor(private val context: Context) {
                     fileSizeBytes = outputFile.length(),
                     aspectRatio = segment.aspectRatio,
                     galleryUri = galleryUri?.toString(),
+                    containerFormat = segment.containerFormat,
                     exportedAtMs = System.currentTimeMillis()
                 )
             } catch (t: Throwable) {
@@ -974,8 +1030,9 @@ class VideoMediaProcessor(private val context: Context) {
                 if (outputFile.exists()) outputFile.delete()
                 val codeInfo = (t as? ExportException)?.errorCodeName ?: t.javaClass.simpleName
                 Log.e("VideoMediaProcessor", "Export clipped render halted ($codeInfo)", t)
+                val formatLabel = segment.containerFormat.shortLabel
                 throw IllegalStateException(
-                    "Ekspor klip MP4 perlu disesuaikan ($codeInfo). Coba pilih kualitas 720p atau file video MP4 lain.",
+                    "Ekspor klip $formatLabel perlu disesuaikan ($codeInfo). Coba kualitas 720p atau format MP4 Standar.",
                     t
                 )
             }
@@ -992,6 +1049,8 @@ class VideoMediaProcessor(private val context: Context) {
     ): ExportedClip {
         require(segments.isNotEmpty()) { "Minimal 1 klip diperlukan untuk menggabungkan transisi." }
         val lead = segments.first()
+        val container = lead.containerFormat
+        val webmMime = if (container == ExportContainerFormat.WEBM_EXPERIMENTAL) MimeTypes.VIDEO_VP8 else null
         val totalDurationMs = segments.sumOf { it.durationMs }.coerceAtLeast(1_000L)
 
         val resolvedMusicUri = if (!lead.selectedMusicUrl.isNullOrBlank()) {
@@ -1015,7 +1074,8 @@ class VideoMediaProcessor(private val context: Context) {
                 .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
                 .take(24)
                 .ifBlank { "kompilasi" }
-            val outputFile = File(clipsDir, "${safeTitle}_reel_${System.currentTimeMillis()}.mp4")
+            val ext = container.extension
+            val outputFile = File(clipsDir, "${safeTitle}_reel_${System.currentTimeMillis()}.$ext")
 
             suspend fun runCombinedForUri(targetUri: Uri) {
                 val editedItems = segments.map { seg ->
@@ -1044,7 +1104,7 @@ class VideoMediaProcessor(private val context: Context) {
                         .build()
                     val compositionWithMusic = Composition.Builder(listOf(videoSequence, musicSeq)).build()
                     try {
-                        runTransformer(outputFile, onProgress, onTransformerCreated) { transformer ->
+                        runTransformer(outputFile, container, webmMime, onProgress, onTransformerCreated) { transformer ->
                             transformer.start(compositionWithMusic, outputFile.absolutePath)
                         }
                         return
@@ -1056,7 +1116,7 @@ class VideoMediaProcessor(private val context: Context) {
 
                 val videoOnlyComp = Composition.Builder(listOf(videoSequence)).build()
                 try {
-                    runTransformer(outputFile, onProgress, onTransformerCreated) { transformer ->
+                    runTransformer(outputFile, container, webmMime, onProgress, onTransformerCreated) { transformer ->
                         transformer.start(videoOnlyComp, outputFile.absolutePath)
                     }
                     return
@@ -1068,7 +1128,11 @@ class VideoMediaProcessor(private val context: Context) {
                 val safeItems = segments.map { seg ->
                     buildClipEditedMediaItem(
                         targetUri = targetUri,
-                        segment = seg,
+                        segment = if (container == ExportContainerFormat.WEBM_EXPERIMENTAL) {
+                            seg.copy(includeAudio = false)
+                        } else {
+                            seg
+                        },
                         qualityOverride = ExportQuality.HD_720P,
                         includeFiltersAndTransitions = false,
                         includeOverlay = false
@@ -1077,7 +1141,7 @@ class VideoMediaProcessor(private val context: Context) {
                 val fallbackComp = Composition.Builder(
                     listOf(EditedMediaItemSequence.Builder(safeItems).build())
                 ).build()
-                runTransformer(outputFile, onProgress, onTransformerCreated) { transformer ->
+                runTransformer(outputFile, container, webmMime, onProgress, onTransformerCreated) { transformer ->
                     transformer.start(fallbackComp, outputFile.absolutePath)
                 }
             }
@@ -1102,7 +1166,11 @@ class VideoMediaProcessor(private val context: Context) {
                 }
 
                 val galleryUri = runCatching {
-                    saveFileToGallery(outputFile, totalDurationMs)
+                    saveFileToGallery(
+                        file = outputFile,
+                        durationMs = totalDurationMs,
+                        mimeType = container.mimeType
+                    )
                 }.onFailure { err ->
                     Log.e("VideoMediaProcessor", "Combined gallery save skipped or needs retry", err)
                 }.getOrNull()
@@ -1116,6 +1184,7 @@ class VideoMediaProcessor(private val context: Context) {
                     fileSizeBytes = outputFile.length(),
                     aspectRatio = lead.aspectRatio,
                     galleryUri = galleryUri?.toString(),
+                    containerFormat = container,
                     exportedAtMs = System.currentTimeMillis()
                 )
             } catch (t: Throwable) {
@@ -1124,7 +1193,7 @@ class VideoMediaProcessor(private val context: Context) {
                 val codeInfo = (t as? ExportException)?.errorCodeName ?: t.javaClass.simpleName
                 Log.e("VideoMediaProcessor", "Combined export halted ($codeInfo)", t)
                 throw IllegalStateException(
-                    "Penggabungan klip MP4 perlu disesuaikan ($codeInfo). Coba kualitas 720p atau file video MP4 lain.",
+                    "Penggabungan klip ${container.shortLabel} perlu disesuaikan ($codeInfo). Coba kualitas 720p atau format MP4.",
                     t
                 )
             }
@@ -1159,6 +1228,8 @@ class VideoMediaProcessor(private val context: Context) {
     @OptIn(UnstableApi::class)
     private suspend fun runTransformer(
         outputFile: File,
+        containerFormat: ExportContainerFormat = ExportContainerFormat.MP4,
+        videoMimeOverride: String? = null,
         onProgress: (Int) -> Unit,
         onTransformerCreated: (Transformer) -> Unit,
         startBlock: (Transformer) -> Unit
@@ -1193,10 +1264,19 @@ class VideoMediaProcessor(private val context: Context) {
                 MediaPlaybackCache.buildDirectMediaSourceFactory(context)
             )
 
-            val transformer = Transformer.Builder(context)
+            val builder = Transformer.Builder(context)
                 .setAssetLoaderFactory(assetLoaderFactory)
                 .addListener(listener)
-                .build()
+
+            if (containerFormat == ExportContainerFormat.WEBM_EXPERIMENTAL) {
+                builder.setMuxerFactory(WebmFrameworkMuxerFactory())
+                builder.setVideoMimeType(videoMimeOverride ?: MimeTypes.VIDEO_VP8)
+                builder.setAudioMimeType(MimeTypes.AUDIO_VORBIS)
+            } else if (!videoMimeOverride.isNullOrBlank()) {
+                builder.setVideoMimeType(videoMimeOverride)
+            }
+
+            val transformer = builder.build()
 
             onTransformerCreated(transformer)
             startBlock(transformer)
@@ -1221,6 +1301,108 @@ class VideoMediaProcessor(private val context: Context) {
                 transformer.cancel()
                 if (outputFile.exists()) outputFile.delete()
             }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private class WebmFrameworkMuxerFactory : Muxer.Factory {
+        override fun create(path: String): Muxer {
+            return try {
+                val nativeMuxer = MediaMuxer(path, MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM)
+                WebmFrameworkMuxer(nativeMuxer)
+            } catch (t: Throwable) {
+                throw MuxerException("Gagal membuka muxer WebM eksperimental di $path", t)
+            }
+        }
+
+        override fun getSupportedSampleMimeTypes(trackType: Int): ImmutableList<String> {
+            return when (trackType) {
+                C.TRACK_TYPE_VIDEO -> ImmutableList.of(MimeTypes.VIDEO_VP8, MimeTypes.VIDEO_VP9)
+                C.TRACK_TYPE_AUDIO -> ImmutableList.of(MimeTypes.AUDIO_VORBIS, MimeTypes.AUDIO_OPUS)
+                else -> ImmutableList.of()
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private class WebmFrameworkMuxer(
+        private val mediaMuxer: MediaMuxer
+    ) : Muxer {
+        private var started = false
+
+        override fun addTrack(format: Format): Int {
+            val mime = format.sampleMimeType
+                ?: throw MuxerException("Format track WebM belum memiliki MIME type.", IllegalArgumentException("null mime"))
+            return try {
+                val androidFormat = buildAndroidMediaFormat(format, mime)
+                mediaMuxer.addTrack(androidFormat)
+            } catch (t: Throwable) {
+                throw MuxerException("Track $mime belum didukung muxer WebM.", t)
+            }
+        }
+
+        override fun writeSampleData(
+            trackToken: Int,
+            byteBuf: ByteBuffer,
+            bufferInfo: MediaCodec.BufferInfo
+        ) {
+            try {
+                if (!started) {
+                    mediaMuxer.start()
+                    started = true
+                }
+                mediaMuxer.writeSampleData(trackToken, byteBuf, bufferInfo)
+            } catch (t: Throwable) {
+                throw MuxerException("Menulis sample data ke WebM perlu diulang.", t)
+            }
+        }
+
+        override fun addMetadataEntry(metadataEntry: Metadata.Entry) {
+            // WebM muxer does not persist arbitrary MP4 metadata atoms
+        }
+
+        override fun close() {
+            try {
+                if (started) {
+                    mediaMuxer.stop()
+                }
+            } catch (t: Throwable) {
+                throw MuxerException("Menutup muxer WebM belum selesai.", t)
+            } finally {
+                started = false
+                runCatching { mediaMuxer.release() }
+            }
+        }
+
+        private fun buildAndroidMediaFormat(format: Format, mime: String): MediaFormat {
+            val mf = if (MimeTypes.isVideo(mime)) {
+                MediaFormat.createVideoFormat(
+                    mime,
+                    format.width.coerceAtLeast(2),
+                    format.height.coerceAtLeast(2)
+                ).apply {
+                    if (format.frameRate > 0f) {
+                        setFloat(MediaFormat.KEY_FRAME_RATE, format.frameRate)
+                    }
+                    if (format.bitrate > 0) {
+                        setInteger(MediaFormat.KEY_BIT_RATE, format.bitrate)
+                    }
+                }
+            } else {
+                MediaFormat.createAudioFormat(
+                    mime,
+                    format.sampleRate.coerceAtLeast(8_000),
+                    format.channelCount.coerceAtLeast(1)
+                ).apply {
+                    if (format.bitrate > 0) {
+                        setInteger(MediaFormat.KEY_BIT_RATE, format.bitrate)
+                    }
+                }
+            }
+            format.initializationData.forEachIndexed { idx, bytes ->
+                mf.setByteBuffer("csd-$idx", ByteBuffer.wrap(bytes))
+            }
+            return mf
         }
     }
 
@@ -1268,13 +1450,14 @@ class VideoMediaProcessor(private val context: Context) {
     }
 
     suspend fun saveClipToGallery(exportedClip: ExportedClip): Uri? {
+        val mime = exportedClip.containerFormat.mimeType
         val ownedFile = resolveOwnedExportFile(exportedClip.filePath)
         if (ownedFile != null && ownedFile.exists() && ownedFile.length() > 0L) {
-            return saveFileToGallery(ownedFile, exportedClip.durationMs)
+            return saveFileToGallery(ownedFile, exportedClip.durationMs, mime)
         }
         val rawFile = exportedClip.filePath.takeIf { it.isNotBlank() }?.let { File(it) }
         if (rawFile != null && rawFile.exists() && rawFile.length() > 0L) {
-            return saveFileToGallery(rawFile, exportedClip.durationMs)
+            return saveFileToGallery(rawFile, exportedClip.durationMs, mime)
         }
         if (isGalleryUriAccessible(exportedClip.galleryUri)) {
             return Uri.parse(exportedClip.galleryUri)
@@ -1282,17 +1465,22 @@ class VideoMediaProcessor(private val context: Context) {
         return null
     }
 
-    private suspend fun saveFileToGallery(file: File, durationMs: Long): Uri? = withContext(Dispatchers.IO) {
+    private suspend fun saveFileToGallery(
+        file: File,
+        durationMs: Long,
+        mimeType: String = "video/mp4"
+    ): Uri? = withContext(Dispatchers.IO) {
         if (!file.exists() || file.length() <= 0L) return@withContext null
 
         val nowMs = System.currentTimeMillis()
         val nowSec = nowMs / 1000L
         val fileSize = file.length()
+        val ext = if (mimeType.contains("webm")) "webm" else "mp4"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             fun buildValues(displayName: String): ContentValues = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
-                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.MIME_TYPE, mimeType)
                 put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/AIClipper")
                 put(MediaStore.Video.Media.DATE_ADDED, nowSec)
                 put(MediaStore.Video.Media.DATE_MODIFIED, nowSec)
@@ -1304,34 +1492,48 @@ class VideoMediaProcessor(private val context: Context) {
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
 
-            val primaryValues = buildValues(file.name)
-            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, primaryValues)
-                ?: resolver.insert(
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                    buildValues("${file.nameWithoutExtension}_${System.currentTimeMillis()}.mp4")
-                )
-                ?: return@withContext null
+            val insertedUri = runCatching {
+                val primaryValues = buildValues(file.name)
+                resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, primaryValues)
+                    ?: resolver.insert(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        buildValues("${file.nameWithoutExtension}_${System.currentTimeMillis()}.$ext")
+                    )
+            }.getOrNull()
 
-            try {
-                val outStream = resolver.openOutputStream(uri)
-                    ?: throw IllegalStateException("Penyimpanan Galeri sedang tidak tersedia. Coba lagi.")
-                outStream.use { out ->
-                    FileInputStream(file).use { input ->
-                        input.copyTo(out)
-                        out.flush()
+            if (insertedUri != null) {
+                val savedMediaStore = runCatching {
+                    val outStream = resolver.openOutputStream(insertedUri)
+                        ?: throw IllegalStateException("Penyimpanan Galeri sedang tidak tersedia. Coba lagi.")
+                    outStream.use { out ->
+                        FileInputStream(file).use { input ->
+                            input.copyTo(out)
+                            out.flush()
+                        }
                     }
+                    val finishValues = ContentValues().apply {
+                        put(MediaStore.Video.Media.IS_PENDING, 0)
+                        put(MediaStore.Video.Media.DATE_MODIFIED, System.currentTimeMillis() / 1000L)
+                        put(MediaStore.Video.Media.SIZE, fileSize)
+                    }
+                    resolver.update(insertedUri, finishValues, null, null)
+                    runCatching { resolver.notifyChange(insertedUri, null) }
+                    insertedUri
+                }.onFailure {
+                    runCatching { resolver.delete(insertedUri, null, null) }
+                }.getOrNull()
+                if (savedMediaStore != null) return@withContext savedMediaStore
+            }
+
+            // Fallback to Downloads/AIClipper when OEM MediaStore rejects experimental MIME types (e.g. video/webm)
+            return@withContext saveStreamToDownloads(
+                displayName = file.name,
+                mimeType = mimeType,
+                sizeBytes = fileSize
+            ) { out ->
+                FileInputStream(file).use { input ->
+                    input.copyTo(out)
                 }
-                val finishValues = ContentValues().apply {
-                    put(MediaStore.Video.Media.IS_PENDING, 0)
-                    put(MediaStore.Video.Media.DATE_MODIFIED, System.currentTimeMillis() / 1000L)
-                    put(MediaStore.Video.Media.SIZE, fileSize)
-                }
-                resolver.update(uri, finishValues, null, null)
-                runCatching { resolver.notifyChange(uri, null) }
-                uri
-            } catch (t: Throwable) {
-                runCatching { resolver.delete(uri, null, null) }
-                throw t
             }
         } else {
             val moviesDir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
@@ -1342,7 +1544,7 @@ class VideoMediaProcessor(private val context: Context) {
             android.media.MediaScannerConnection.scanFile(
                 context,
                 arrayOf(dest.absolutePath),
-                arrayOf("video/mp4"),
+                arrayOf(mimeType),
                 null
             )
             Uri.fromFile(dest)
@@ -1350,18 +1552,19 @@ class VideoMediaProcessor(private val context: Context) {
     }
 
     suspend fun saveClipToDownloads(exportedClip: ExportedClip): Uri? = withContext(Dispatchers.IO) {
+        val format = exportedClip.containerFormat
         val file = resolveOwnedExportFile(exportedClip.filePath)
             ?: exportedClip.filePath.takeIf { it.isNotBlank() }?.let { File(it) }
         val safeBase = exportedClip.title
             .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
             .take(32)
             .ifBlank { "Aldi_AI_Clip" }
-        val displayName = "${safeBase}_${System.currentTimeMillis() % 100_000}.mp4"
+        val displayName = "${safeBase}_${System.currentTimeMillis() % 100_000}.${format.extension}"
 
         if (file != null && file.exists() && file.length() > 0L) {
             return@withContext saveStreamToDownloads(
                 displayName = displayName,
-                mimeType = "video/mp4",
+                mimeType = format.mimeType,
                 sizeBytes = file.length()
             ) { out ->
                 FileInputStream(file).use { input ->
@@ -1373,7 +1576,7 @@ class VideoMediaProcessor(private val context: Context) {
             ?: return@withContext null
         return@withContext saveStreamToDownloads(
             displayName = displayName,
-            mimeType = "video/mp4",
+            mimeType = format.mimeType,
             sizeBytes = exportedClip.fileSizeBytes.takeIf { it > 0L }
         ) { out ->
             context.contentResolver.openInputStream(galleryUri)?.use { input ->
@@ -1491,6 +1694,91 @@ class VideoMediaProcessor(private val context: Context) {
                 null
             )
             Uri.fromFile(dest)
+        }.getOrNull()
+    }
+
+    fun formatSrtTimestamp(ms: Long): String {
+        val safeMs = ms.coerceAtLeast(0L)
+        val hours = safeMs / 3_600_000L
+        val minutes = (safeMs % 3_600_000L) / 60_000L
+        val seconds = (safeMs % 60_000L) / 1_000L
+        val millis = safeMs % 1_000L
+        return String.format(Locale.US, "%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
+    }
+
+    fun buildSrtContent(segment: ClipSegment): String {
+        val cues = if (segment.subtitleCues.isNotEmpty()) {
+            segment.subtitleCues
+        } else {
+            val fallbackText = segment.hookLine.trim()
+                .ifBlank { segment.captionText.trim() }
+                .ifBlank { segment.title.trim() }
+            listOf(
+                com.example.domain.model.SubtitleCue(
+                    startMs = 0L,
+                    endMs = segment.durationMs.coerceAtLeast(2_000L),
+                    text = fallbackText
+                )
+            )
+        }
+        return buildString {
+            cues.forEachIndexed { idx, cue ->
+                val start = cue.startMs.coerceAtLeast(0L)
+                val end = cue.endMs.coerceAtLeast(start + 300L)
+                append(idx + 1).append('\n')
+                append(formatSrtTimestamp(start))
+                append(" --> ")
+                append(formatSrtTimestamp(end))
+                append('\n')
+                append(cue.text.trim().ifBlank { "…" }).append("\n\n")
+            }
+        }
+    }
+
+    suspend fun saveSubtitleSrtToDownloads(segment: ClipSegment): Uri? = withContext(Dispatchers.IO) {
+        val srtText = buildSrtContent(segment)
+        val bytes = srtText.toByteArray(Charsets.UTF_8)
+        val safeBase = segment.title
+            .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+            .take(32)
+            .ifBlank { "subtitle" }
+        val fileName = "${safeBase}_${System.currentTimeMillis() % 100_000}.srt"
+        saveStreamToDownloads(
+            displayName = fileName,
+            mimeType = "application/x-subrip",
+            sizeBytes = bytes.size.toLong()
+        ) { out ->
+            out.write(bytes)
+        }
+    }
+
+    suspend fun writeSrtToUri(segment: ClipSegment, destinationUri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val bytes = buildSrtContent(segment).toByteArray(Charsets.UTF_8)
+        runCatching {
+            context.contentResolver.openOutputStream(destinationUri)?.use { out ->
+                out.write(bytes)
+                out.flush()
+            } ?: return@runCatching false
+            true
+        }.getOrDefault(false)
+    }
+
+    fun getShareableSrtUri(segment: ClipSegment): Uri? {
+        return runCatching {
+            val clipsDir = File(context.filesDir, "clips").apply {
+                if (!exists()) mkdirs()
+            }
+            val safeBase = segment.title
+                .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+                .take(28)
+                .ifBlank { "subtitle" }
+            val srtFile = File(clipsDir, "${safeBase}.srt")
+            srtFile.writeText(buildSrtContent(segment), Charsets.UTF_8)
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                srtFile
+            )
         }.getOrNull()
     }
 

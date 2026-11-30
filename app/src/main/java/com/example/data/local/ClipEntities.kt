@@ -8,10 +8,12 @@ import com.example.domain.model.AspectRatioPreset
 import com.example.domain.model.CaptionTone
 import com.example.domain.model.ClipProject
 import com.example.domain.model.ClipSegment
+import com.example.domain.model.ExportContainerFormat
 import com.example.domain.model.ExportQuality
 import com.example.domain.model.ExportedClip
 import com.example.domain.model.HookOverlayStyle
 import com.example.domain.model.SubtitleCue
+import com.example.domain.model.SubtitlePosition
 import com.example.domain.model.TargetPlatform
 import com.example.domain.model.VideoFilterPreset
 import com.example.domain.model.VideoTransitionStyle
@@ -80,6 +82,11 @@ data class ClipSegmentEntity(
     val includeWatermark: Boolean = false,
     val isFavorite: Boolean = false,
     val subtitleCuesJson: String = "",
+    val subtitleTextColorHex: String = "#FFFFFF",
+    val subtitleBgColorHex: String = "#0B0E14",
+    val subtitleBgAlpha: Float = 0.82f,
+    val subtitlePositionName: String = SubtitlePosition.BOTTOM.name,
+    val containerFormatName: String = ExportContainerFormat.MP4.name,
     val isPlaceholderAi: Boolean
 )
 
@@ -94,6 +101,7 @@ data class ExportedClipEntity(
     val fileSizeBytes: Long,
     val aspectRatioName: String,
     val galleryUri: String? = null,
+    val containerFormatName: String = ExportContainerFormat.MP4.name,
     val exportedAtMs: Long
 )
 
@@ -170,6 +178,13 @@ fun ClipSegmentEntity.toDomain(): ClipSegment = ClipSegment(
     includeWatermark = includeWatermark,
     isFavorite = isFavorite,
     subtitleCues = decodeSubtitleCues(subtitleCuesJson),
+    subtitleTextColorHex = subtitleTextColorHex.ifBlank { "#FFFFFF" },
+    subtitleBgColorHex = subtitleBgColorHex.ifBlank { "#0B0E14" },
+    subtitleBgAlpha = subtitleBgAlpha.coerceIn(0f, 1f),
+    subtitlePosition = runCatching { SubtitlePosition.valueOf(subtitlePositionName) }
+        .getOrDefault(SubtitlePosition.BOTTOM),
+    containerFormat = runCatching { ExportContainerFormat.valueOf(containerFormatName) }
+        .getOrDefault(ExportContainerFormat.MP4),
     isPlaceholderAi = isPlaceholderAi
 )
 
@@ -205,6 +220,11 @@ fun ClipSegment.toEntity(): ClipSegmentEntity = ClipSegmentEntity(
     includeWatermark = includeWatermark,
     isFavorite = isFavorite,
     subtitleCuesJson = encodeSubtitleCues(subtitleCues),
+    subtitleTextColorHex = subtitleTextColorHex,
+    subtitleBgColorHex = subtitleBgColorHex,
+    subtitleBgAlpha = subtitleBgAlpha.coerceIn(0f, 1f),
+    subtitlePositionName = subtitlePosition.name,
+    containerFormatName = containerFormat.name,
     isPlaceholderAi = isPlaceholderAi
 )
 
@@ -219,6 +239,8 @@ fun ExportedClipEntity.toDomain(): ExportedClip = ExportedClip(
     aspectRatio = runCatching { AspectRatioPreset.valueOf(aspectRatioName) }
         .getOrDefault(AspectRatioPreset.VERTICAL_9_16),
     galleryUri = galleryUri,
+    containerFormat = runCatching { ExportContainerFormat.valueOf(containerFormatName) }
+        .getOrDefault(ExportContainerFormat.MP4),
     exportedAtMs = exportedAtMs
 )
 
@@ -232,6 +254,7 @@ fun ExportedClip.toEntity(): ExportedClipEntity = ExportedClipEntity(
     fileSizeBytes = fileSizeBytes,
     aspectRatioName = aspectRatio.name,
     galleryUri = galleryUri,
+    containerFormatName = containerFormat.name,
     exportedAtMs = exportedAtMs
 )
 

@@ -223,8 +223,8 @@ private class CaptionBitmapOverlay(
     }
 
     private val overlaySettings: StaticOverlaySettings = StaticOverlaySettings.Builder()
-        .setBackgroundFrameAnchor(0f, -0.78f)
-        .setOverlayFrameAnchor(0f, -1f)
+        .setBackgroundFrameAnchor(0f, segment.subtitlePosition.backgroundAnchorY)
+        .setOverlayFrameAnchor(0f, segment.subtitlePosition.overlayAnchorY)
         .build()
 
     override fun configure(videoSize: Size) {
@@ -294,11 +294,17 @@ private class CaptionBitmapOverlay(
         val vPadding = (textSizePx * 0.45f).toInt().coerceAtLeast(10)
         val maxContentWidth = ((safeW * 0.86f).toInt() - hPadding * 2).coerceAtLeast(180)
 
+        val resolvedTextColor = runCatching { Color.parseColor(segment.subtitleTextColorHex) }
+            .getOrDefault(Color.WHITE)
+        val baseBgColor = runCatching { Color.parseColor(segment.subtitleBgColorHex) }
+            .getOrDefault(Color.rgb(11, 14, 20))
+        val bgAlphaInt = (segment.subtitleBgAlpha.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
+
         val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+            color = resolvedTextColor
             textSize = textSizePx
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            setShadowLayer(4f, 0f, 2f, Color.argb(180, 0, 0, 0))
+            setShadowLayer(5f, 0f, 2f, Color.argb(210, 0, 0, 0))
         }
 
         val layout = createCenteredStaticLayout(text, textPaint, maxContentWidth)
@@ -316,18 +322,25 @@ private class CaptionBitmapOverlay(
         val rect = RectF(2f, 2f, pillWidth - 2f, pillHeight - 2f)
         val cornerRadius = (textSizePx * 0.48f).coerceIn(12f, 28f)
 
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.argb(210, 11, 14, 20)
+        if (bgAlphaInt >= 10) {
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = Color.argb(
+                    bgAlphaInt,
+                    Color.red(baseBgColor),
+                    Color.green(baseBgColor),
+                    Color.blue(baseBgColor)
+                )
+            }
+            val borderAlpha = (bgAlphaInt * 0.85f).toInt().coerceIn(25, 220)
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = (textSizePx * 0.06f).coerceIn(2f, 4f)
+                color = Color.argb(borderAlpha, 0, 229, 255)
+            }
+            canvas.drawRoundRect(rect, cornerRadius, cornerRadius, bgPaint)
+            canvas.drawRoundRect(rect, cornerRadius, cornerRadius, borderPaint)
         }
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = (textSizePx * 0.06f).coerceIn(2f, 4f)
-            color = Color.argb(190, 0, 229, 255)
-        }
-
-        canvas.drawRoundRect(rect, cornerRadius, cornerRadius, bgPaint)
-        canvas.drawRoundRect(rect, cornerRadius, cornerRadius, borderPaint)
 
         canvas.save()
         val textOffsetX = (pillWidth - layout.width) / 2f

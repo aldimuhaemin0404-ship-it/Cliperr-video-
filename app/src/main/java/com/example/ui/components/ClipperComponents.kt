@@ -33,10 +33,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -49,22 +51,32 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueuePlayNext
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
@@ -72,12 +84,18 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -122,19 +140,24 @@ import com.example.R
 import com.example.data.network.SocialLinkResolver
 import com.example.data.network.UrlSecurityValidator
 import com.example.domain.model.AspectRatioPreset
+import com.example.domain.model.AudioAnalysisSummary
+import com.example.domain.model.ClipSegment
 import com.example.domain.model.ExportJobStatus
 import com.example.domain.model.ExportProgressState
 import com.example.domain.model.ExportRenderJob
 import com.example.domain.model.HookOverlayStyle
 import com.example.domain.model.SubtitleCue
+import com.example.domain.model.SubtitlePosition
 import com.example.domain.model.UndoHistoryUiState
 import com.example.domain.model.VideoFilterPreset
 import com.example.domain.model.VideoTransitionStyle
 import com.example.media.MediaPlaybackCache
 import com.example.media.VideoFilterEffects
 import com.example.media.VideoTransitionEffects
+import com.example.ui.theme.CosmicOutline
 import com.example.ui.theme.CosmicSurface
 import com.example.ui.theme.CosmicSurfaceElevated
+import com.example.ui.theme.FuturisticBlue
 import com.example.ui.theme.FuturisticCyan
 import com.example.ui.theme.MonoTimecodeStyle
 import com.example.ui.theme.NeonMagenta
@@ -144,7 +167,10 @@ import com.example.ui.theme.StudioAmberContainer
 import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioEmeraldContainer
 import kotlinx.coroutines.delay
+import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sin
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -687,6 +713,22 @@ fun FilmstripTimelineBar(
     }
 }
 
+fun parseSubtitleHexColor(hex: String, fallback: Color): Color {
+    return runCatching {
+        Color(android.graphics.Color.parseColor(hex))
+    }.getOrDefault(fallback)
+}
+
+fun formatSmpteTimecode(ms: Long): String {
+    val safeMs = ms.coerceAtLeast(0L)
+    val totalSeconds = safeMs / 1000L
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    val frames = ((safeMs % 1000L) * 30L) / 1000L
+    return String.format(Locale.US, "%02d:%02d:%02d:%02d", hours, minutes, seconds, frames)
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 fun VideoClipPlayerPreview(
@@ -699,6 +741,10 @@ fun VideoClipPlayerPreview(
     overlayHook: String? = null,
     subtitleCues: List<SubtitleCue> = emptyList(),
     showCaptionOverlay: Boolean = false,
+    subtitleTextColorHex: String = "#FFFFFF",
+    subtitleBgColorHex: String = "#0B0E14",
+    subtitleBgAlpha: Float = 0.82f,
+    subtitlePosition: SubtitlePosition = SubtitlePosition.BOTTOM,
     showIntroHook: Boolean = true,
     hookDurationMs: Long = 3_000L,
     hookOverlayStyle: HookOverlayStyle = HookOverlayStyle.NEON_BADGE,
@@ -707,6 +753,7 @@ fun VideoClipPlayerPreview(
     selectedMusicTitle: String? = null,
     includeWatermark: Boolean = false,
     autoPlay: Boolean = false,
+    showProTransportBar: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -849,8 +896,13 @@ fun VideoClipPlayerPreview(
         label = "clipPreviewOverlayAlpha"
     )
 
-    BoxWithConstraints(
+    Column(
         modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center
     ) {
         val maxFrameHeight = 360.dp
@@ -1027,7 +1079,7 @@ fun VideoClipPlayerPreview(
                 !overlayHook.isNullOrBlank() &&
                 currentPosMs in 0L..hookDurationMs
 
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = showHookNow,
                 enter = fadeIn() + scaleIn(initialScale = 0.92f),
                 exit = fadeOut() + scaleOut(targetScale = 0.96f),
@@ -1114,7 +1166,7 @@ fun VideoClipPlayerPreview(
                 }
             }
 
-            // Optional Timed Subtitle preview overlay
+            // Optional Timed Subtitle preview overlay with custom colors, transparency & position
             val activeCue = remember(currentPosMs, subtitleCues) {
                 subtitleCues.firstOrNull { cue ->
                     currentPosMs in cue.startMs..cue.endMs
@@ -1123,23 +1175,67 @@ fun VideoClipPlayerPreview(
             val displayOverlayText = activeCue?.text?.takeIf { it.isNotBlank() }
                 ?: if (!showIntroHook) overlayHook else null
 
+            val subtitleAlignment = when (subtitlePosition) {
+                SubtitlePosition.TOP -> Alignment.TopCenter
+                SubtitlePosition.MIDDLE -> Alignment.Center
+                SubtitlePosition.BOTTOM -> Alignment.BottomCenter
+            }
+            val parsedTextColor = remember(subtitleTextColorHex) {
+                parseSubtitleHexColor(subtitleTextColorHex, Color.White)
+            }
+            val parsedBgColor = remember(subtitleBgColorHex, subtitleBgAlpha) {
+                parseSubtitleHexColor(subtitleBgColorHex, Color(0xFF0B0E14))
+                    .copy(alpha = subtitleBgAlpha.coerceIn(0f, 1f))
+            }
+
+            if (showProTransportBar) {
+                // Signature Neon AI Orb badge (matches futuristic cosmic studio reference)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(10.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    FuturisticCyan.copy(alpha = 0.45f),
+                                    NeonPurple.copy(alpha = 0.35f),
+                                    Color(0xBB070914)
+                                )
+                            )
+                        )
+                        .border(1.2.dp, FuturisticCyan.copy(alpha = 0.85f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "AI",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color.White
+                    )
+                }
+            }
+
             if (showCaptionOverlay && !displayOverlayText.isNullOrBlank()) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
+                        .align(subtitleAlignment)
                         .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
-                            )
-                        )
                         .padding(horizontal = 12.dp, vertical = 14.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = Color.Black.copy(alpha = 0.78f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
+                        color = parsedBgColor,
+                        border = BorderStroke(
+                            width = if (subtitleBgAlpha > 0.08f) 1.dp else 0.dp,
+                            color = if (subtitleBgAlpha > 0.08f) {
+                                FuturisticCyan.copy(alpha = 0.55f)
+                            } else {
+                                Color.Transparent
+                            }
+                        ),
+                        modifier = Modifier.testTag("preview_subtitle_overlay_box")
                     ) {
                         Column(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1150,13 +1246,13 @@ fun VideoClipPlayerPreview(
                                 Text(
                                     text = "${formatTimecode(activeCue.startMs)} – ${formatTimecode(activeCue.endMs)}",
                                     style = MonoTimecodeStyle,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = FuturisticCyan
                                 )
                             }
                             Text(
                                 text = displayOverlayText,
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
+                                color = parsedTextColor,
                                 textAlign = TextAlign.Center,
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis
@@ -1175,7 +1271,7 @@ fun VideoClipPlayerPreview(
                         .align(Alignment.BottomEnd)
                         .padding(
                             end = 12.dp,
-                            bottom = if (showCaptionOverlay && !displayOverlayText.isNullOrBlank()) 74.dp else 12.dp
+                            bottom = if (showCaptionOverlay && !displayOverlayText.isNullOrBlank() && subtitlePosition == SubtitlePosition.BOTTOM) 74.dp else 12.dp
                         )
                         .testTag("preview_watermark_badge")
                 ) {
@@ -1188,6 +1284,151 @@ fun VideoClipPlayerPreview(
                 }
             }
         }
+    }
+
+    if (showProTransportBar) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = CosmicSurface,
+            border = BorderStroke(1.dp, CosmicOutline.copy(alpha = 0.85f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("pro_transport_bar")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (isPlaying) FuturisticCyan else NeonPurple)
+                    )
+                    Text(
+                        text = formatSmpteTimecode(currentPosMs),
+                        style = MonoTimecodeStyle.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        modifier = Modifier.testTag("pro_transport_timecode")
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    IconButton(
+                        onClick = {
+                            exoPlayer.seekTo(latestStartMs)
+                            currentPosMs = 0L
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("pro_transport_start")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SkipPrevious,
+                            contentDescription = "Ke awal klip",
+                            tint = Color.White.copy(alpha = 0.9f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val target = (exoPlayer.currentPosition - 1_000L).coerceAtLeast(latestStartMs)
+                            exoPlayer.seekTo(target)
+                            currentPosMs = (target - latestStartMs).coerceAtLeast(0L)
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("pro_transport_back")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.FastRewind,
+                            contentDescription = "Mundur 1 detik",
+                            tint = FuturisticCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = NeonPurple.copy(alpha = 0.35f),
+                        border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                if (exoPlayer.isPlaying) {
+                                    exoPlayer.pause()
+                                } else {
+                                    val endLimit = latestEndMs
+                                    if (exoPlayer.currentPosition < latestStartMs ||
+                                        (endLimit != null && exoPlayer.currentPosition >= endLimit)
+                                    ) {
+                                        exoPlayer.seekTo(latestStartMs)
+                                    }
+                                    exoPlayer.play()
+                                }
+                            }
+                            .testTag("pro_transport_play_pause")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (isPlaying) "Jeda" else "Putar",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            val endCap = latestEndMs ?: exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                            val target = (exoPlayer.currentPosition + 1_000L).coerceAtMost(endCap)
+                            exoPlayer.seekTo(target)
+                            currentPosMs = (target - latestStartMs).coerceAtLeast(0L)
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("pro_transport_forward")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.FastForward,
+                            contentDescription = "Maju 1 detik",
+                            tint = FuturisticCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val endCap = (latestEndMs ?: exoPlayer.duration.takeIf { it > 0L } ?: latestStartMs)
+                            val target = (endCap - 600L).coerceAtLeast(latestStartMs)
+                            exoPlayer.seekTo(target)
+                            currentPosMs = (target - latestStartMs).coerceAtLeast(0L)
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("pro_transport_end")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SkipNext,
+                            contentDescription = "Ke akhir klip",
+                            tint = Color.White.copy(alpha = 0.9f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
     }
 }
 
@@ -1227,7 +1468,7 @@ fun ExportProgressBanner(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Merender MP4: ${state.clipTitle}",
+                                text = "Merender: ${state.clipTitle}",
                                 style = MaterialTheme.typography.titleSmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1276,9 +1517,9 @@ fun ExportProgressBanner(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = if (state.exportedClip.galleryUri != null) {
-                                    "Tersimpan di Galeri (Movies/AIClipper)"
+                                    "Tersimpan di Galeri (${state.exportedClip.containerFormat.shortLabel})"
                                 } else {
-                                    "Ekspor MP4 Selesai"
+                                    "Ekspor ${state.exportedClip.containerFormat.shortLabel} Selesai"
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = StudioEmerald
@@ -1511,4 +1752,649 @@ fun BackgroundRenderQueueStrip(
         }
     }
 }
+
+@Composable
+fun AiColorGradingCard(
+    selectedFilter: VideoFilterPreset,
+    brightness: Float,
+    onFilterSelected: (VideoFilterPreset) -> Unit,
+    onBrightnessChanged: (Float) -> Unit,
+    onResetFilters: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val wheelShift = remember(selectedFilter, brightness) {
+        when (selectedFilter) {
+            VideoFilterPreset.NONE -> Offset(0f, -brightness * 0.6f)
+            VideoFilterPreset.WARM -> Offset(0.32f, -0.18f - brightness * 0.4f)
+            VideoFilterPreset.COOL -> Offset(-0.34f, 0.16f - brightness * 0.4f)
+            VideoFilterPreset.VIVID -> Offset(0.22f, 0.28f - brightness * 0.4f)
+            VideoFilterPreset.SEPIA -> Offset(0.28f, -0.25f)
+            VideoFilterPreset.GRAYSCALE -> Offset(0f, 0f)
+        }
+    }
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = CosmicSurface),
+        border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.4f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("ai_color_grading_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = null,
+                        tint = FuturisticCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "AI Color",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White
+                    )
+                }
+                TextButton(
+                    onClick = onResetFilters,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Text(
+                        text = stringResource(R.string.editor_filter_reset),
+                        color = FuturisticCyan
+                    )
+                }
+            }
+
+            // 3 Futuristic Color Wheels: Shadows, Midtones, Highlights
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                listOf(
+                    Triple("Shadows", wheelShift * 0.7f, Color(0xFF6366F1)),
+                    Triple("Midtones", wheelShift, FuturisticCyan),
+                    Triple("Highlights", wheelShift * -0.55f, NeonMagenta)
+                ).forEach { (wheelLabel, offsetVec, accent) ->
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Canvas(
+                            modifier = Modifier.size(56.dp)
+                        ) {
+                            val r = size.minDimension / 2f
+                            drawCircle(
+                                brush = Brush.sweepGradient(
+                                    colors = listOf(
+                                        FuturisticCyan,
+                                        NeonPurple,
+                                        NeonMagenta,
+                                        StudioAmber,
+                                        StudioEmerald,
+                                        FuturisticCyan
+                                    )
+                                ),
+                                radius = r,
+                                style = Stroke(width = 8.dp.toPx())
+                            )
+                            drawCircle(
+                                color = Color(0xFF0A0F22),
+                                radius = r - 7.dp.toPx()
+                            )
+                            val cx = center.x + (offsetVec.x.coerceIn(-0.45f, 0.45f) * (r * 0.6f))
+                            val cy = center.y + (offsetVec.y.coerceIn(-0.45f, 0.45f) * (r * 0.6f))
+                            drawCircle(
+                                color = accent,
+                                radius = 5.dp.toPx(),
+                                center = Offset(cx, cy)
+                            )
+                            drawCircle(
+                                color = Color.White,
+                                radius = 2.dp.toPx(),
+                                center = Offset(cx, cy)
+                            )
+                        }
+                        Text(
+                            text = wheelLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                VideoFilterPreset.entries.forEach { filter ->
+                    val selected = filter == selectedFilter
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onFilterSelected(filter) },
+                        label = { Text(filter.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = NeonPurple.copy(alpha = 0.3f),
+                            selectedLabelColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("ai_color_filter_${filter.name.lowercase()}")
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.editor_brightness_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "${(brightness * 200f).toInt()}%",
+                        style = MonoTimecodeStyle,
+                        color = FuturisticCyan
+                    )
+                }
+                Slider(
+                    value = brightness,
+                    onValueChange = onBrightnessChanged,
+                    valueRange = -0.5f..0.5f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = FuturisticCyan,
+                        activeTrackColor = NeonPurple
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun AudioSpectrumVisualizerCard(
+    audioAnalysis: AudioAnalysisSummary?,
+    selectedMusicTitle: String?,
+    audioMoodLabel: String?,
+    audioBpm: Int?,
+    includeAudio: Boolean,
+    onToggleIncludeAudio: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "audioSpectrumTransition")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "spectrumPhase"
+    )
+    val effectiveBpm = audioAnalysis?.estimatedBpm ?: audioBpm ?: 116
+    val moodText = audioAnalysis?.detectedMood?.label ?: audioMoodLabel ?: "Energi Seimbang"
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = CosmicSurface),
+        border = BorderStroke(1.dp, NeonPurple.copy(alpha = 0.55f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("audio_spectrum_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.GraphicEq,
+                        contentDescription = null,
+                        tint = FuturisticCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Audio Spectrum",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = FuturisticCyan.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = "$moodText • $effectiveBpm BPM",
+                        style = MonoTimecodeStyle,
+                        color = FuturisticCyan,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            // Equalizer Canvas inspired by reference screenshot
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFF070A16),
+                border = BorderStroke(1.dp, CosmicOutline.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(86.dp)
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    val barCount = 26
+                    val slotW = size.width / barCount
+                    val barW = (slotW * 0.62f).coerceAtLeast(3.dp.toPx())
+                    val activeFactor = if (includeAudio || !selectedMusicTitle.isNullOrBlank()) 1f else 0.22f
+
+                    // Subtle horizontal grid lines
+                    for (line in 1..3) {
+                        val y = size.height * (line / 4f)
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.08f),
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                    }
+
+                    for (i in 0 until barCount) {
+                        val norm = i / barCount.toFloat()
+                        val envelope = 1f - abs(norm - 0.48f) * 1.15f
+                        val wave = 0.45f + 0.5f * abs(sin(phase + i * 0.45f))
+                        val hFrac = (envelope * wave * activeFactor).coerceIn(0.10f, 0.96f)
+                        val barH = size.height * hFrac
+                        val x = i * slotW + (slotW - barW) / 2f
+                        val barColor = when {
+                            norm < 0.38f -> FuturisticCyan
+                            norm < 0.72f -> NeonPurple
+                            else -> NeonMagenta
+                        }
+                        drawRoundRect(
+                            color = barColor,
+                            topLeft = Offset(x, size.height - barH),
+                            size = Size(barW, barH),
+                            cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = null,
+                        tint = FuturisticCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = selectedMusicTitle ?: stringResource(R.string.editor_include_audio),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Switch(
+                    checked = includeAudio,
+                    onCheckedChange = onToggleIncludeAudio,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = NeonPurple
+                    )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ProTimelineDock(
+    segments: List<ClipSegment>,
+    activeSegment: ClipSegment,
+    totalDurationMs: Long,
+    thumbnails: List<Bitmap>,
+    onSelectClip: (Long) -> Unit,
+    onAddClip: () -> Unit,
+    onDuplicateClip: () -> Unit,
+    onDeleteClip: (Long) -> Unit,
+    onOpenMusicTool: () -> Unit,
+    onOpenHookTool: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val safeTotal = totalDurationMs.coerceAtLeast(2_000L)
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF0A0F22)),
+        border = BorderStroke(1.dp, CosmicOutline),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("pro_timeline_dock")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Top bar: Multi-clip manager header + +Klip & Duplicate
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Timeline Multi-Klip (${segments.size})",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = onDuplicateClip,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        border = BorderStroke(1.dp, NeonPurple.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("pro_timeline_duplicate_clip_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = "Duplikat klip",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Duplikat", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                    }
+                    Button(
+                        onClick = onAddClip,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FuturisticBlue,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("pro_timeline_add_clip_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = "Tambah klip",
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("+ Klip", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                    }
+                }
+            }
+
+            // Switchable multi-clip pills with delete option
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                segments.forEachIndexed { idx, seg ->
+                    val isActive = seg.id == activeSegment.id
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isActive) NeonPurple.copy(alpha = 0.28f) else CosmicSurfaceElevated,
+                        border = BorderStroke(
+                            width = if (isActive) 1.5.dp else 1.dp,
+                            color = if (isActive) FuturisticCyan else CosmicOutline
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectClip(seg.id) }
+                            .minimumInteractiveComponentSize()
+                            .testTag("pro_timeline_clip_chip_${seg.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Klip ${idx + 1}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (isActive) FuturisticCyan else Color.White
+                                )
+                                Text(
+                                    text = "${formatTimecode(seg.startMs)}–${formatTimecode(seg.endMs)}",
+                                    style = MonoTimecodeStyle,
+                                    color = Color.White.copy(alpha = 0.7f)
+                                )
+                            }
+                            if (segments.size > 1) {
+                                IconButton(
+                                    onClick = { onDeleteClip(seg.id) },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("pro_timeline_delete_clip_${seg.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = "Hapus klip ${idx + 1}",
+                                        tint = Color.White.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Time ruler ticks
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                listOf(0L, safeTotal / 3L, (safeTotal * 2L) / 3L, safeTotal).forEach { tickMs ->
+                    Text(
+                        text = formatTimecode(tickMs),
+                        style = MonoTimecodeStyle,
+                        color = Color.White.copy(alpha = 0.55f)
+                    )
+                }
+            }
+
+            // Track 1: Filmstrip Video Track + Playhead needle
+            Box(modifier = Modifier.fillMaxWidth()) {
+                FilmstripTimelineBar(
+                    thumbnails = thumbnails,
+                    totalDurationMs = safeTotal,
+                    startMs = activeSegment.startMs,
+                    endMs = activeSegment.endMs
+                )
+                Canvas(
+                    modifier = Modifier
+                        .matchParentSize()
+                ) {
+                    val needleX = (activeSegment.startMs.toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f) * size.width
+                    drawLine(
+                        color = Color.White,
+                        start = Offset(needleX, 0f),
+                        end = Offset(needleX, size.height),
+                        strokeWidth = 2.dp.toPx()
+                    )
+                    drawCircle(
+                        color = FuturisticCyan,
+                        radius = 4.dp.toPx(),
+                        center = Offset(needleX, 4.dp.toPx())
+                    )
+                }
+            }
+
+            // Track 2: Music Waveform Track (Cyan-Blue)
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xFF0E1A36),
+                border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onOpenMusicTool)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MusicNote,
+                        contentDescription = "Track Musik",
+                        tint = FuturisticCyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = activeSegment.selectedMusicTitle ?: "Music",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 110.dp)
+                    )
+                    Canvas(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(22.dp)
+                    ) {
+                        val bars = 38
+                        val step = size.width / bars
+                        val mid = size.height / 2f
+                        for (i in 0 until bars) {
+                            val amp = (0.22f + 0.72f * abs(sin(i * 0.55f + 0.4f))) * (size.height / 2f)
+                            drawLine(
+                                color = FuturisticCyan.copy(alpha = if (activeSegment.selectedMusicUrl != null) 0.9f else 0.35f),
+                                start = Offset(i * step + step / 2f, mid - amp),
+                                end = Offset(i * step + step / 2f, mid + amp),
+                                strokeWidth = 2.dp.toPx()
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Track 3: Sound FX / Hook Track (Neon Purple) + '+' Quick Button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF1A1038),
+                    border = BorderStroke(1.dp, NeonPurple.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenHookTool)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.GraphicEq,
+                            contentDescription = "Track Efek & Hook",
+                            tint = NeonMagenta,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (activeSegment.showIntroHook) "Hook FX" else "Sound FX",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                        Canvas(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(22.dp)
+                        ) {
+                            val bars = 34
+                            val step = size.width / bars
+                            val mid = size.height / 2f
+                            for (i in 0 until bars) {
+                                val amp = (0.18f + 0.76f * abs(sin(i * 0.7f + 1.2f))) * (size.height / 2f)
+                                drawLine(
+                                    color = NeonPurple.copy(alpha = 0.85f),
+                                    start = Offset(i * step + step / 2f, mid - amp),
+                                    end = Offset(i * step + step / 2f, mid + amp),
+                                    strokeWidth = 2.dp.toPx()
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = CosmicSurfaceElevated,
+                    border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .size(width = 48.dp, height = 38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onAddClip)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = "Tambah klip ke track",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 

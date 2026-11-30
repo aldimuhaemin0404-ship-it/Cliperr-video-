@@ -97,6 +97,27 @@ enum class ExportQuality(
     SD_480P("480p", 480)
 }
 
+enum class SubtitlePosition(
+    val label: String,
+    val backgroundAnchorY: Float,
+    val overlayAnchorY: Float
+) {
+    TOP("Atas", 0.72f, 1f),
+    MIDDLE("Tengah", 0f, 0f),
+    BOTTOM("Bawah", -0.78f, -1f)
+}
+
+enum class ExportContainerFormat(
+    val label: String,
+    val shortLabel: String,
+    val extension: String,
+    val mimeType: String,
+    val isExperimental: Boolean
+) {
+    MP4("MP4 Standar", "MP4", "mp4", "video/mp4", false),
+    WEBM_EXPERIMENTAL("WebM (Eksperimental)", "WebM β", "webm", "video/webm", true)
+}
+
 data class PopularVideoItem(
     val id: String,
     val title: String,
@@ -210,6 +231,11 @@ data class ClipSegment(
     val includeWatermark: Boolean = false,
     val isFavorite: Boolean = false,
     val subtitleCues: List<SubtitleCue> = emptyList(),
+    val subtitleTextColorHex: String = "#FFFFFF",
+    val subtitleBgColorHex: String = "#0B0E14",
+    val subtitleBgAlpha: Float = 0.82f,
+    val subtitlePosition: SubtitlePosition = SubtitlePosition.BOTTOM,
+    val containerFormat: ExportContainerFormat = ExportContainerFormat.MP4,
     val isPlaceholderAi: Boolean = true
 ) {
     val durationMs: Long get() = (endMs - startMs).coerceAtLeast(0L)
@@ -225,6 +251,7 @@ data class ExportedClip(
     val fileSizeBytes: Long,
     val aspectRatio: AspectRatioPreset,
     val galleryUri: String? = null,
+    val containerFormat: ExportContainerFormat = ExportContainerFormat.MP4,
     val exportedAtMs: Long = System.currentTimeMillis()
 )
 

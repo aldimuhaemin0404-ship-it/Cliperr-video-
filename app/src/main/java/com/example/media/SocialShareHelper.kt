@@ -79,11 +79,15 @@ object SocialShareHelper {
         }
     }
 
-    fun findInstalledPackage(context: Context, target: SharePlatformTarget): String? {
+    fun findInstalledPackage(
+        context: Context,
+        target: SharePlatformTarget,
+        mimeType: String = "video/mp4"
+    ): String? {
         val pm = context.packageManager
         return target.candidatePackages.firstOrNull { pkg ->
             val probe = Intent(Intent.ACTION_SEND).apply {
-                type = "video/mp4"
+                type = mimeType
                 setPackage(pkg)
             }
             resolveIntent(pm, probe)
@@ -95,10 +99,11 @@ object SocialShareHelper {
         shareUri: Uri,
         title: String,
         captionText: String?,
-        targetPackage: String? = null
+        targetPackage: String? = null,
+        mimeType: String = "video/mp4"
     ): Intent {
         return Intent(Intent.ACTION_SEND).apply {
-            type = "video/mp4"
+            type = mimeType
             putExtra(Intent.EXTRA_STREAM, shareUri)
             putExtra(Intent.EXTRA_TITLE, title)
             putExtra(Intent.EXTRA_SUBJECT, title)
@@ -118,16 +123,18 @@ object SocialShareHelper {
         shareUri: Uri,
         title: String,
         captionText: String?,
-        platform: SharePlatformTarget
+        platform: SharePlatformTarget,
+        mimeType: String = "video/mp4"
     ): ShareLaunchResult {
-        val installedPkg = findInstalledPackage(context, platform)
+        val installedPkg = findInstalledPackage(context, platform, mimeType)
         if (installedPkg != null) {
             val directIntent = buildShareVideoIntent(
                 context = context,
                 shareUri = shareUri,
                 title = title,
                 captionText = captionText,
-                targetPackage = installedPkg
+                targetPackage = installedPkg,
+                mimeType = mimeType
             )
             val launched = runCatching {
                 context.startActivity(directIntent)
@@ -142,7 +149,8 @@ object SocialShareHelper {
             shareUri = shareUri,
             title = title,
             captionText = captionText,
-            fallbackFrom = platform
+            fallbackFrom = platform,
+            mimeType = mimeType
         )
     }
 
@@ -151,14 +159,16 @@ object SocialShareHelper {
         shareUri: Uri,
         title: String,
         captionText: String?,
-        fallbackFrom: SharePlatformTarget? = null
+        fallbackFrom: SharePlatformTarget? = null,
+        mimeType: String = "video/mp4"
     ): ShareLaunchResult {
         val baseIntent = buildShareVideoIntent(
             context = context,
             shareUri = shareUri,
             title = title,
             captionText = captionText,
-            targetPackage = null
+            targetPackage = null,
+            mimeType = mimeType
         )
         val chooserTitle = if (fallbackFrom != null) {
             "Bagikan ke ${fallbackFrom.displayName} / Aplikasi Lain"

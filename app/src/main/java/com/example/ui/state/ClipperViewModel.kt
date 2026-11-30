@@ -35,6 +35,7 @@ import com.example.domain.model.BatchQueueItem
 import com.example.domain.model.CaptionTone
 import com.example.domain.model.ClipProject
 import com.example.domain.model.ClipSegment
+import com.example.domain.model.ExportContainerFormat
 import com.example.domain.model.ExportJobStatus
 import com.example.domain.model.ExportProgressState
 import com.example.domain.model.ExportQuality
@@ -48,6 +49,7 @@ import com.example.domain.model.SocialSourcePlatform
 import com.example.domain.model.StudioImportSource
 import com.example.domain.model.StudioWorkspaceStateSnapshot
 import com.example.domain.model.SubtitleCue
+import com.example.domain.model.SubtitlePosition
 import com.example.domain.model.TargetPlatform
 import com.example.domain.model.UndoHistoryUiState
 import com.example.domain.model.VideoFilterPreset
@@ -115,6 +117,7 @@ data class StudioUiState(
 data class EditorUiState(
     val project: ClipProject? = null,
     val segment: ClipSegment? = null,
+    val projectSegments: List<ClipSegment> = emptyList(),
     val thumbnails: List<Bitmap> = emptyList(),
     val isLoading: Boolean = false,
     val isRegeneratingCaption: Boolean = false,
@@ -599,10 +602,13 @@ class ClipperViewModel(
                 is WorkspaceUndoEntry.ClipEdit -> {
                     val targetSeg = if (isUndo) entry.before else entry.after
                     _editorState.update { state ->
+                        val updatedList = state.projectSegments.map {
+                            if (it.id == targetSeg.id) targetSeg else it
+                        }
                         if (state.segment?.id == targetSeg.id) {
-                            state.copy(segment = targetSeg)
+                            state.copy(segment = targetSeg, projectSegments = updatedList)
                         } else {
-                            state
+                            state.copy(projectSegments = updatedList)
                         }
                     }
                     viewModelScope.launch {
@@ -1935,6 +1941,8 @@ class ClipperViewModel(
                 } else {
                     project
                 }
+                val allProjectSegments = projectRepository.getSegmentsForProject(effectiveProject.id)
+                    .sortedBy { it.startMs }
                 val sourceUri = Uri.parse(effectiveProject.sourceUri)
                 val cachedThumbs = if (effectiveProject.hasPlayableStream) {
                     mediaProcessor.getCachedThumbnails(sourceUri, 8).orEmpty()
@@ -1946,6 +1954,7 @@ class ClipperViewModel(
                 _editorState.value = EditorUiState(
                     project = effectiveProject,
                     segment = segment,
+                    projectSegments = if (allProjectSegments.isEmpty()) listOf(segment) else allProjectSegments,
                     thumbnails = cachedThumbs,
                     isLoading = false,
                     isPlaceholderAi = segment.isPlaceholderAi
@@ -1995,7 +2004,10 @@ class ClipperViewModel(
             val next = transform(state, seg)
             beforeSeg = seg
             afterSeg = next
-            state.copy(segment = next)
+            val updatedList = state.projectSegments.map {
+                if (it.id == next.id) next else it
+            }
+            state.copy(segment = next, projectSegments = updatedList)
         }
         val b = beforeSeg
         val a = afterSeg
@@ -2658,6 +2670,263 @@ class ClipperViewModel(
         }
     }
 
+    fun shiftSubtitleCueTiming(index: Int, deltaStartMs: Long, deltaEndMs: Long) {
+        val updated = mutateEditorSegmentWithHistory(
+            label = "Ubah Timing Subtitle",
+            actionCategory = "clip_subtitle_timing_$index",
+            coalesce = true
+        ) { _, seg ->
+            if (index !in seg.subtitleCues.indices) return@mutateEditorSegmentWithHistory seg
+            val clipDur = seg.durationMs.coerceAtLeast(1_500L)
+            val nextCues = seg.subtitleCues.mapIndexed { idx, cue ->
+                if (idx != index) {
+                    cue
+                } else {
+                    val newStart = (cue.startMs + deltaStartMs).coerceIn(0L, (clipDur - 400L).coerceAtLeast(0L))
+                    val minEnd = (newStart + 400L).coerceAtMost(clipDur)
+                    val newEnd = (cue.endMs + deltaEndMs).coerceIn(minEnd, clipDur)
+                    cue.copy(startMs = newStart, endMs = newEnd)
+                }
+            }
+            seg.copy(subtitleCues = nextCues)
+        }
+        updated?.let { seg ->
+            viewModelScope.launch {
+                projectRepository.updateSegment(seg)
+                syncSegmentUpdateToCloud(seg)
+            }
+        }
+    }
+
+    fun clearAllSubtitleCues() {
+        val updated = mutateEditorSegmentWithHistory(
+            label = "Hapus Semua Subtitle",
+            actionCategory = "clip_subtitle_clear_all"
+        ) { _, seg ->
+            seg.copy(subtitleCues = emptyList())
+        }
+        updated?.let { seg ->
+            viewModelScope.launch {
+                projectRepository.updateSegment(seg)
+                syncSegmentUpdateToCloud(seg)
+            }
+            _statusBannerMessage.value = "Semua baris subtitle dihapus."
+        }
+    }
+
+    fun updateSubtitleTextColorHex(colorHex: String) {
+        val updated = mutateEditorSegmentWithHistory(
+            label = "Warna Teks Subtitle",
+            actionCategory = "clip_subtitle_text_color"
+        ) { _, seg ->
+            seg.copy(subtitleTextColorHex = colorHex, showSubtitles = true)
+        }
+        updated?.let { seg ->
+            viewModelScope.launch {
+                projectRepository.updateSegment(seg)
+                syncSegmentUpdateToCloud(seg)
+            }
+        }
+    }
+
+    fun updateSubtitleBgColorHex(colorHex: String) {
+        val updated = mutateEditorSegmentWithHistory(
+            label = "Latar Subtitle",
+            actionCategory = "clip_subtitle_bg_color"
+        ) { _, seg ->
+            seg.copy(subtitleBgColorHex = colorHex, showSubtitles = true)
+        }
+        updated?.let { seg ->
+            viewModelScope.launch {
+                projectRepository.updateSegment(seg)
+                syncSegmentUpdateToCloud(seg)
+            }
+        }
+    }
+
+    fun updateSubtitleBgAlpha(alpha: Float) {
+        val updated = mutateEditorSegmentWithHistory(
+            label = "Transparansi Latar Subtitle",
+            actionCategory = "clip_subtitle_bg_alpha",
+            coalesce = true
+        ) { _, seg ->
+            seg.copy(subtitleBgAlpha = alpha.coerceIn(0f, 1f), showSubtitles = true)
+        }
+        updated?.let { seg ->
+            viewModelScope.launch {
+                projectRepository.updateSegment(seg)
+                syncSegmentUpdateToCloud(seg)
+            }
+        }
+    }
+
+    fun updateSubtitlePosition(position: SubtitlePosition) {
+        val updated = mutateEditorSegmentWithHistory(
+            label = "Posisi Subtitle ${position.label}",
+            actionCategory = "clip_subtitle_position"
+        ) { _, seg ->
+            seg.copy(subtitlePosition = position, showSubtitles = true)
+        }
+        updated?.let { seg ->
+            viewModelScope.launch {
+                projectRepository.updateSegment(seg)
+                syncSegmentUpdateToCloud(seg)
+            }
+        }
+    }
+
+    fun updateEditorContainerFormat(format: ExportContainerFormat) {
+        val updated = mutateEditorSegmentWithHistory(
+            label = "Format Ekspor ${format.shortLabel}",
+            actionCategory = "clip_container_format"
+        ) { _, seg ->
+            seg.copy(containerFormat = format)
+        }
+        updated?.let { seg ->
+            viewModelScope.launch {
+                projectRepository.updateSegment(seg)
+                syncSegmentUpdateToCloud(seg)
+            }
+        }
+    }
+
+    fun exportActiveSubtitleSrt() {
+        val seg = _editorState.value.segment ?: return
+        viewModelScope.launch {
+            val savedUri = mediaProcessor.saveSubtitleSrtToDownloads(seg)
+            _statusBannerMessage.value = if (savedUri != null) {
+                "File subtitle .SRT disimpan ke folder Downloads/AIClipper!"
+            } else {
+                "Penyiapan ekspor .SRT perlu dicoba ulang."
+            }
+        }
+    }
+
+    fun exportActiveSubtitleSrtToUri(destinationUri: Uri) {
+        val seg = _editorState.value.segment ?: return
+        viewModelScope.launch {
+            val ok = mediaProcessor.writeSrtToUri(seg, destinationUri)
+            _statusBannerMessage.value = if (ok) {
+                "File subtitle .SRT berhasil disimpan ke folder pilihan!"
+            } else {
+                "Penulisan file .SRT ke folder pilihan perlu dicoba ulang."
+            }
+        }
+    }
+
+    fun getShareableSrtUriForActiveSegment(): Uri? {
+        val seg = _editorState.value.segment ?: return null
+        return mediaProcessor.getShareableSrtUri(seg)
+    }
+
+    fun switchEditorSegment(segmentId: Long) {
+        val currentSeg = _editorState.value.segment
+        if (currentSeg?.id == segmentId) return
+        viewModelScope.launch {
+            if (currentSeg != null) {
+                projectRepository.updateSegment(currentSeg)
+                syncSegmentUpdateToCloud(currentSeg)
+            }
+            loadSegmentForEditor(segmentId)
+        }
+    }
+
+    fun addManualClipToActiveProject(customTitle: String? = null) {
+        val currentState = _editorState.value
+        val project = currentState.project ?: return
+        val currentSeg = currentState.segment
+        viewModelScope.launch {
+            if (currentSeg != null) {
+                projectRepository.updateSegment(currentSeg)
+            }
+            val existing = projectRepository.getSegmentsForProject(project.id)
+            val totalDur = project.durationMs.coerceAtLeast(4_000L)
+            val lastEnd = existing.maxOfOrNull { it.endMs } ?: 0L
+            val newStart = if (lastEnd + 2_000L < totalDur) lastEnd else 0L
+            val newEnd = (newStart + 10_000L).coerceAtMost(totalDur)
+                .coerceAtLeast((newStart + 1_500L).coerceAtMost(totalDur))
+            val clipIdx = existing.size + 1
+            val newSegment = ClipSegment(
+                projectId = project.id,
+                title = customTitle?.takeIf { it.isNotBlank() } ?: "Klip #$clipIdx",
+                hookLine = "Momen klip #$clipIdx • ${project.title.take(24)}",
+                viralScore = 88,
+                rationale = "Klip tambahan di timeline multi-klip Studio.",
+                captionText = "Klip #$clipIdx dari ${project.title}",
+                hashtags = "#AIClipper #MultiClip #Shorts",
+                startMs = newStart,
+                endMs = newEnd,
+                aspectRatio = currentSeg?.aspectRatio ?: project.targetPlatform.defaultRatio,
+                tone = currentSeg?.tone ?: CaptionTone.ENERGETIC,
+                videoFilter = currentSeg?.videoFilter ?: VideoFilterPreset.NONE,
+                brightness = currentSeg?.brightness ?: 0f,
+                showSubtitles = currentSeg?.showSubtitles ?: true,
+                subtitleTextColorHex = currentSeg?.subtitleTextColorHex ?: "#FFFFFF",
+                subtitleBgColorHex = currentSeg?.subtitleBgColorHex ?: "#0B0E14",
+                subtitleBgAlpha = currentSeg?.subtitleBgAlpha ?: 0.82f,
+                subtitlePosition = currentSeg?.subtitlePosition ?: SubtitlePosition.BOTTOM,
+                includeAudio = currentSeg?.includeAudio ?: true,
+                includeWatermark = currentSeg?.includeWatermark ?: false,
+                exportQuality = currentSeg?.exportQuality ?: ExportQuality.HD_1080P,
+                containerFormat = currentSeg?.containerFormat ?: ExportContainerFormat.MP4,
+                isPlaceholderAi = false
+            )
+            val insertedId = projectRepository.insertSegment(newSegment)
+            val savedSeg = newSegment.copy(id = insertedId)
+            val updatedList = projectRepository.getSegmentsForProject(project.id).sortedBy { it.startMs }
+            _editorState.update { state ->
+                state.copy(segment = savedSeg, projectSegments = updatedList)
+            }
+            syncProjectSnapshotToCloud(project.id)
+            _statusBannerMessage.value = "Klip baru #${clipIdx} ditambahkan ke timeline proyek."
+        }
+    }
+
+    fun duplicateActiveClipInProject() {
+        val currentState = _editorState.value
+        val project = currentState.project ?: return
+        val sourceSeg = currentState.segment ?: return
+        viewModelScope.launch {
+            projectRepository.updateSegment(sourceSeg)
+            val duplicate = sourceSeg.copy(
+                id = 0L,
+                title = "${sourceSeg.title.take(24)} (Salinan)",
+                isFavorite = false
+            )
+            val insertedId = projectRepository.insertSegment(duplicate)
+            val savedSeg = duplicate.copy(id = insertedId)
+            val updatedList = projectRepository.getSegmentsForProject(project.id).sortedBy { it.startMs }
+            _editorState.update { state ->
+                state.copy(segment = savedSeg, projectSegments = updatedList)
+            }
+            syncProjectSnapshotToCloud(project.id)
+            _statusBannerMessage.value = "Klip diduplikasi ke timeline proyek."
+        }
+    }
+
+    fun deleteClipFromActiveProject(segmentId: Long) {
+        val currentState = _editorState.value
+        val project = currentState.project ?: return
+        if (currentState.projectSegments.size <= 1) {
+            _statusBannerMessage.value = "Minimal 1 klip harus tetap ada di proyek."
+            return
+        }
+        viewModelScope.launch {
+            projectRepository.deleteSegment(segmentId)
+            firestoreRepository?.deleteSegment(segmentId)
+            val remaining = projectRepository.getSegmentsForProject(project.id).sortedBy { it.startMs }
+            val nextActive = if (currentState.segment?.id == segmentId) {
+                remaining.firstOrNull()
+            } else {
+                currentState.segment
+            }
+            _editorState.update { state ->
+                state.copy(segment = nextActive, projectSegments = remaining)
+            }
+            _statusBannerMessage.value = "Klip dihapus dari timeline proyek."
+        }
+    }
+
     fun saveEditorChanges() {
         val seg = _editorState.value.segment ?: return
         viewModelScope.launch {
@@ -2783,10 +3052,11 @@ class ClipperViewModel(
                 val finalClip = exported.copy(id = savedId)
                 firestoreRepository?.upsertExportedClip(finalClip, project)
                 _exportProgress.value = ExportProgressState.Completed(finalClip)
+                val fmtLabel = finalClip.containerFormat.shortLabel
                 _statusBannerMessage.value = if (finalClip.galleryUri != null) {
-                    "Video MP4 selesai & tersimpan langsung ke Galeri HP (Movies/AIClipper)!"
+                    "Video $fmtLabel selesai & tersimpan langsung ke Galeri HP (Movies/AIClipper)!"
                 } else {
-                    "Ekspor MP4 selesai: ${finalClip.title}"
+                    "Ekspor $fmtLabel selesai: ${finalClip.title}"
                 }
             } catch (e: CancellationException) {
                 _exportProgress.value = ExportProgressState.Idle
@@ -2801,7 +3071,7 @@ class ClipperViewModel(
                             !it.contains("gagal", ignoreCase = true) &&
                             !it.contains("buffering", ignoreCase = true)
                     }
-                    ?: "Ekspor klip MP4 perlu disesuaikan. Coba turunkan kualitas ke 720p atau pilih file video MP4 lain."
+                    ?: "Ekspor klip ${segment.containerFormat.shortLabel} perlu disesuaikan. Coba turunkan kualitas ke 720p atau pilih format MP4 Standar."
                 _exportProgress.value = ExportProgressState.Error(safeHint)
             } finally {
                 activeTransformer = null
@@ -4007,7 +4277,7 @@ class ClipperViewModel(
                         if (it.status == ExportJobStatus.CANCELLED) it
                         else it.copy(
                             progressPercent = pct.coerceIn(0, 99),
-                            stageDetail = "Merender ${renderSegment.aspectRatio.label} • ${renderSegment.exportQuality.label} ($pct%)…"
+                            stageDetail = "Merender ${renderSegment.containerFormat.shortLabel} • ${renderSegment.aspectRatio.label} • ${renderSegment.exportQuality.label} ($pct%)…"
                         )
                     }
                 },
@@ -4032,9 +4302,9 @@ class ClipperViewModel(
                     status = ExportJobStatus.COMPLETED,
                     progressPercent = 100,
                     stageDetail = if (finalClip.galleryUri != null) {
-                        "Selesai & tersimpan di Galeri"
+                        "Selesai (${finalClip.containerFormat.shortLabel}) & tersimpan di Galeri"
                     } else {
-                        "Render MP4 selesai"
+                        "Render ${finalClip.containerFormat.shortLabel} selesai"
                     },
                     exportedClip = finalClip
                 )
