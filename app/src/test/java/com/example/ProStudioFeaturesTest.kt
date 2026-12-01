@@ -259,4 +259,76 @@ class ProStudioFeaturesTest {
         waitUntil { vm.editorState.value.projectSegments.size == 2 }
         assertFalse(vm.editorState.value.projectSegments.any { it.id == thirdSegId })
     }
+
+    @Test
+    fun `webm format is promoted to primary VP9 option without experimental flag`() {
+        val webm = ExportContainerFormat.WEBM_EXPERIMENTAL
+        assertEquals("WebM (VP9)", webm.label)
+        assertEquals("WebM VP9", webm.shortLabel)
+        assertEquals("webm", webm.extension)
+        assertEquals("video/webm", webm.mimeType)
+        assertFalse(webm.isExperimental)
+    }
+
+    @Test
+    fun `probeRemoteStreamStatus rejects non-public and malformed URLs cleanly`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val processor = VideoMediaProcessor(app)
+
+        assertEquals(
+            com.example.media.RemoteStreamProbeStatus.UNPLAYABLE_REJECTED,
+            processor.probeRemoteStreamStatus("not-a-valid-url")
+        )
+        assertEquals(
+            com.example.media.RemoteStreamProbeStatus.UNPLAYABLE_REJECTED,
+            processor.probeRemoteStreamStatus("http://127.0.0.1/video.mp4")
+        )
+    }
+
+    @Test
+    fun `downgradeProjectStreamToWebMode updates Room and clears isLoadingThumbnails`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val repo = ClipProjectRepository(AppDatabase.getInstance(app).clipDao())
+
+        val projectId = repo.saveProjectWithSegments(
+            ClipProject(
+                title = "Proyek TikTok Test",
+                sourceUri = "content://stale/missing/video/99999",
+                durationMs = 45_000L,
+                width = 1080,
+                height = 1920,
+                targetPlatform = TargetPlatform.REELS_TIKTOK,
+                focusTopic = "Hook",
+                hasPlayableStream = true
+            )
+        ) { pid ->
+            listOf(
+                ClipSegment(
+                    projectId = pid,
+                    title = "Klip 1",
+                    hookLine = "Tes Hook",
+                    viralScore = 90,
+                    rationale = "Test",
+                    captionText = "Cap",
+                    hashtags = "#test",
+                    startMs = 0L,
+                    endMs = 15_000L,
+                    aspectRatio = AspectRatioPreset.VERTICAL_9_16
+                )
+            )
+        }
+
+        val seg = repo.getSegmentsForProject(projectId).first()
+        val vm = ClipperViewModel(app)
+        vm.loadSegmentForEditor(seg.id)
+        waitUntil { vm.editorState.value.segment?.id == seg.id && !vm.editorState.value.isLoadingThumbnails }
+
+        vm.downgradeProjectStreamToWebMode(projectId, "Mode Web aktif")
+        waitUntil { vm.editorState.value.project?.hasPlayableStream == false }
+
+        val storedProject = repo.getProject(projectId)
+        assertNotNull(storedProject)
+        assertFalse(storedProject!!.hasPlayableStream)
+        assertFalse(vm.editorState.value.isLoadingThumbnails)
+    }
 }

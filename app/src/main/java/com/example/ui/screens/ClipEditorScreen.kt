@@ -160,6 +160,7 @@ private enum class EditorTool(
 fun ClipEditorScreen(
     editorState: EditorUiState,
     exportProgress: ExportProgressState,
+    initialTool: String? = null,
     undoState: UndoHistoryUiState = UndoHistoryUiState(),
     onUndo: () -> Unit = {},
     onRedo: () -> Unit = {},
@@ -211,6 +212,7 @@ fun ClipEditorScreen(
     onOpenExportSettings: () -> Unit,
     onEnqueueForBackgroundExport: () -> Unit = {},
     onAttachLocalVideo: (Long, Uri) -> Unit,
+    onSwitchToWebMode: (Long) -> Unit = {},
     onCancelExport: () -> Unit,
     onDismissExportBanner: () -> Unit,
     onOpenExports: () -> Unit,
@@ -221,7 +223,12 @@ fun ClipEditorScreen(
         onBack()
     }
 
-    var activeTool by remember { mutableStateOf(EditorTool.TRIM) }
+    var activeTool by remember(initialTool) {
+        mutableStateOf(
+            EditorTool.entries.firstOrNull { it.tagKey.equals(initialTool, ignoreCase = true) }
+                ?: EditorTool.TRIM
+        )
+    }
 
     val context = LocalContext.current
     val previewAudioPlayer = remember {
@@ -322,20 +329,12 @@ fun ClipEditorScreen(
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.editor_title),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (segment != null) {
-                            ViralScoreBadge(score = segment.viralScore)
-                        }
-                    }
+                    Text(
+                        text = stringResource(R.string.editor_title),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 },
                 navigationIcon = {
                     IconButton(
@@ -430,7 +429,8 @@ fun ClipEditorScreen(
                                         project = project,
                                         segment = segment,
                                         onAttachLocalVideo = launchAttachLocalVideo,
-                                        onOpenDocuments = { runCatching { localDocumentLauncher.launch(arrayOf("video/*")) } }
+                                        onOpenDocuments = { runCatching { localDocumentLauncher.launch(arrayOf("video/*")) } },
+                                        onSwitchToWebMode = { onSwitchToWebMode(project.id) }
                                     )
                                 }
                                 item {
@@ -454,6 +454,7 @@ fun ClipEditorScreen(
                                         activeSegment = segment,
                                         totalDurationMs = project.durationMs.coerceAtLeast(2_000L),
                                         thumbnails = editorState.thumbnails,
+                                        isLoadingThumbnails = editorState.isLoadingThumbnails,
                                         onSelectClip = onSwitchClip,
                                         onAddClip = onAddClip,
                                         onDuplicateClip = onDuplicateClip,
@@ -548,7 +549,8 @@ fun ClipEditorScreen(
                                     project = project,
                                     segment = segment,
                                     onAttachLocalVideo = launchAttachLocalVideo,
-                                    onOpenDocuments = { runCatching { localDocumentLauncher.launch(arrayOf("video/*")) } }
+                                    onOpenDocuments = { runCatching { localDocumentLauncher.launch(arrayOf("video/*")) } },
+                                    onSwitchToWebMode = { onSwitchToWebMode(project.id) }
                                 )
                             }
 
@@ -626,6 +628,7 @@ fun ClipEditorScreen(
                                     activeSegment = segment,
                                     totalDurationMs = project.durationMs.coerceAtLeast(2_000L),
                                     thumbnails = editorState.thumbnails,
+                                    isLoadingThumbnails = editorState.isLoadingThumbnails,
                                     onSelectClip = onSwitchClip,
                                     onAddClip = onAddClip,
                                     onDuplicateClip = onDuplicateClip,
@@ -712,34 +715,55 @@ private fun EditorStagePreviewBlock(
     project: ClipProject,
     segment: ClipSegment,
     onAttachLocalVideo: () -> Unit,
-    onOpenDocuments: () -> Unit
+    onOpenDocuments: () -> Unit,
+    onSwitchToWebMode: () -> Unit
 ) {
-    if (project.hasPlayableStream) {
-        VideoClipPlayerPreview(
-            videoUri = Uri.parse(project.sourceUri),
-            aspectRatio = segment.aspectRatio,
-            startMs = segment.startMs,
-            endMs = segment.endMs,
-            videoFilter = segment.videoFilter,
-            brightness = segment.brightness,
-            overlayHook = segment.hookLine,
-            subtitleCues = segment.subtitleCues,
-            showCaptionOverlay = segment.showSubtitles,
-            showIntroHook = segment.showIntroHook,
-            hookDurationMs = segment.hookDurationMs,
-            hookOverlayStyle = segment.hookOverlayStyle,
-            transitionStyle = segment.transitionStyle,
-            transitionDurationMs = segment.transitionDurationMs,
-            selectedMusicTitle = segment.selectedMusicTitle,
-            includeWatermark = segment.includeWatermark,
-            subtitleTextColorHex = segment.subtitleTextColorHex,
-            subtitleBgColorHex = segment.subtitleBgColorHex,
-            subtitleBgAlpha = segment.subtitleBgAlpha,
-            subtitlePosition = segment.subtitlePosition,
-            showProTransportBar = true
-        )
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = segment.title.ifBlank { project.title },
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
+            )
+            ViralScoreBadge(score = segment.viralScore)
+        }
+
+        if (project.hasPlayableStream) {
+            VideoClipPlayerPreview(
+                videoUri = Uri.parse(project.sourceUri),
+                aspectRatio = segment.aspectRatio,
+                startMs = segment.startMs,
+                endMs = segment.endMs,
+                videoFilter = segment.videoFilter,
+                brightness = segment.brightness,
+                overlayHook = segment.hookLine,
+                subtitleCues = segment.subtitleCues,
+                showCaptionOverlay = segment.showSubtitles,
+                showIntroHook = segment.showIntroHook,
+                hookDurationMs = segment.hookDurationMs,
+                hookOverlayStyle = segment.hookOverlayStyle,
+                transitionStyle = segment.transitionStyle,
+                transitionDurationMs = segment.transitionDurationMs,
+                selectedMusicTitle = segment.selectedMusicTitle,
+                includeWatermark = segment.includeWatermark,
+                subtitleTextColorHex = segment.subtitleTextColorHex,
+                subtitleBgColorHex = segment.subtitleBgColorHex,
+                subtitleBgAlpha = segment.subtitleBgAlpha,
+                subtitlePosition = segment.subtitlePosition,
+                showProTransportBar = true,
+                onPickLocalVideo = onAttachLocalVideo,
+                onSwitchToWebMode = onSwitchToWebMode
+            )
+        } else {
             SocialLinkPreviewCard(
                 title = project.title,
                 platformName = project.sourcePlatformName ?: "Sosial Media",
@@ -793,7 +817,9 @@ private fun QuickRatioAndFormatStrip(
                 label = {
                     Text(
                         text = preset.label,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 },
                 colors = FilterChipDefaults.filterChipColors(
@@ -824,11 +850,13 @@ private fun QuickRatioAndFormatStrip(
                 label = {
                     Text(
                         text = fmt.shortLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 },
                 colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = if (fmt.isExperimental) NeonMagenta.copy(alpha = 0.35f) else NeonPurple.copy(alpha = 0.35f),
+                    selectedContainerColor = NeonPurple.copy(alpha = 0.35f),
                     selectedLabelColor = Color.White,
                     containerColor = CosmicSurface,
                     labelColor = Color.White.copy(alpha = 0.78f)
@@ -836,7 +864,7 @@ private fun QuickRatioAndFormatStrip(
                 border = FilterChipDefaults.filterChipBorder(
                     enabled = true,
                     selected = selected,
-                    selectedBorderColor = if (fmt.isExperimental) NeonMagenta else FuturisticCyan,
+                    selectedBorderColor = FuturisticCyan,
                     borderColor = CosmicOutline
                 ),
                 modifier = Modifier
@@ -898,6 +926,7 @@ private fun ContextualToolPanel(
                 segment = segment,
                 totalDurationMs = project.durationMs.coerceAtLeast(2_000L),
                 thumbnails = editorState.thumbnails,
+                isLoadingThumbnails = editorState.isLoadingThumbnails,
                 onUpdateTrim = onUpdateTrim
             )
         }
@@ -1133,6 +1162,7 @@ private fun EditorTrimCard(
     segment: ClipSegment,
     totalDurationMs: Long,
     thumbnails: List<android.graphics.Bitmap>,
+    isLoadingThumbnails: Boolean,
     onUpdateTrim: (Long, Long) -> Unit
 ) {
     Card(
@@ -1171,7 +1201,8 @@ private fun EditorTrimCard(
                 thumbnails = thumbnails,
                 totalDurationMs = totalDurationMs,
                 startMs = segment.startMs,
-                endMs = segment.endMs
+                endMs = segment.endMs,
+                isLoading = isLoadingThumbnails
             )
 
             RangeSlider(
@@ -1288,7 +1319,14 @@ private fun EditorRatioAudioCard(
                     FilterChip(
                         selected = selected,
                         onClick = { onUpdateContainerFormat(format) },
-                        label = { Text(format.label) },
+                        label = {
+                            Text(
+                                text = format.label,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()

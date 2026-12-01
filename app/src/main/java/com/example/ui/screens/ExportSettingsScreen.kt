@@ -409,7 +409,7 @@ fun ExportSettingsScreen(
                         }
                     }
 
-                    // Wadah File Video: MP4 Standar vs WebM (Eksperimental)
+                    // Wadah File Video: MP4 Standar vs WebM (VP9)
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(

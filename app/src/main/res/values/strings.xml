@@ -126,11 +126,11 @@
     <!-- Export Settings HD Screen -->
     <string name="export_settings_title">Pengaturan Ekspor</string>
     <string name="export_settings_format">Format Rasio Video</string>
-    <string name="export_settings_container_format">Format File Video (MP4 / WebM)</string>
+    <string name="export_settings_container_format">Format File Video (MP4 / WebM VP9)</string>
     <string name="export_settings_mp4_label">MP4 Standar</string>
     <string name="export_settings_mp4_desc">H.264 / AAC • Universal</string>
-    <string name="export_settings_webm_label">WebM (Eksperimental)</string>
-    <string name="export_settings_webm_desc">VP8/VP9 • Ringan</string>
+    <string name="export_settings_webm_label">WebM (VP9)</string>
+    <string name="export_settings_webm_desc">Codec VP9 • MediaRecorder</string>
     <string name="export_settings_export_srt_cta">Ekspor Subtitle (.SRT)</string>
     <string name="export_settings_quality">Kualitas</string>
     <string name="export_settings_subtitle_toggle">Subtitle Otomatis (Bahasa Indonesia)</string>
@@ -146,9 +146,9 @@
     <string name="export_success_back_home">Kembali ke Beranda</string>
 
     <!-- Exports Screen -->
-    <string name="exports_title">Galeri Ekspor MP4</string>
+    <string name="exports_title">Galeri Ekspor Video</string>
     <string name="exports_empty_title">Belum Ada Klip Terekspor</string>
-    <string name="exports_empty_subtitle">Render klip dari Editor atau Pengaturan Ekspor HD untuk menyimpannya sebagai file MP4 ke galeri HP Anda.</string>
+    <string name="exports_empty_subtitle">Render klip dari Editor atau Pengaturan Ekspor HD untuk menyimpannya sebagai file MP4 atau WebM VP9 ke galeri HP Anda.</string>
     <string name="exports_play">Putar</string>
     <string name="exports_save_gallery">Simpan Galeri</string>
     <string name="exports_saved_in_gallery">Di Galeri</string>
@@ -287,4 +287,43 @@
     <string name="batch_cloud_start_all">Upload &amp; Proses di Cloud</string>
     <string name="batch_cloud_mode_gemini">Cloud Gemini AI</string>
     <string name="batch_cloud_mode_webhook">Backend Webhook HTTPS</string>
+
+    <!-- V10 Full Pro Studio Dashboard -->
+    <string name="v10_studio_subtitle">Video Editing Studio • V10 FULL PRO</string>
+    <string name="v10_pro_edition_badge">Pro Edition</string>
+    <string name="v10_welcome_prefix">Selamat Datang di</string>
+    <string name="v10_welcome_brand">ALDI AI CLIPPER</string>
+    <string name="v10_welcome_tagline">Edit • Potong • Tambahkan Subtitle • Ekspor dengan Mudah</string>
+    <string name="v10_welcome_cta_top">Kreativitas Tanpa Batas</string>
+    <string name="v10_welcome_cta_bottom">Buat Video Terbaikmu!</string>
+    <string name="v10_section_import">1. Import Video</string>
+    <string name="v10_import_desc">Pilih video dari galeri atau tempel link media sosial.</string>
+    <string name="v10_pick_video_btn">Pilih Video</string>
+    <string name="v10_paste_link_btn">Tempel Link</string>
+    <string name="v10_section_clip_editor">2. Clip Editor</string>
+    <string name="v10_set_start">Set Awal</string>
+    <string name="v10_set_end">Set Akhir</string>
+    <string name="v10_preview_clip">Preview</string>
+    <string name="v10_delete_clip">Hapus Klip</string>
+    <string name="v10_section_subtitle_studio">3. Subtitle Studio</string>
+    <string name="v10_subtitle_desc">Tambah subtitle dengan desain keren.</string>
+    <string name="v10_add_subtitle_cta">+ Tambah Subtitle</string>
+    <string name="v10_sample_subtitle">Contoh Subtitle</string>
+    <string name="v10_section_ai_autoclip">4. AI Auto Clip</string>
+    <string name="v10_ai_autoclip_desc">Biarkan AI memilih momen terbaik untukmu.</string>
+    <string name="v10_use_ai_cta">Gunakan AI ✦</string>
+    <string name="v10_section_export_studio">5. Export Studio</string>
+    <string name="v10_export_desc">Ekspor hasil editan dalam kualitas tinggi.</string>
+    <string name="v10_export_video_cta">Ekspor Video</string>
+    <string name="v10_features_title">Fitur Unggulan</string>
+    <string name="v10_footer_ready">Siap digunakan!</string>
+    <string name="v10_footer_center">ALDI AI CLIPPER V10 FULL PRO  •  Editor Video Profesional di Android</string>
+    <string name="v10_nav_dashboard">Dashboard</string>
+    <string name="v10_nav_clip_editor">Clip Editor</string>
+    <string name="v10_nav_subtitle_studio">Subtitle Studio</string>
+    <string name="v10_nav_ai_autoclip">AI Auto Clip</string>
+    <string name="v10_nav_export_studio">Export Studio</string>
+    <string name="v10_nav_my_projects">Project Saya</string>
+    <string name="v10_nav_settings">Pengaturan</string>
+    <string name="v10_nav_help">Bantuan</string>
 </resources>

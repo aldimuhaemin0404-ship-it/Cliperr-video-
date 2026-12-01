@@ -7,7 +7,9 @@ data class StudioWorkspaceStateSnapshot(
     val brightness: Float,
     val selectedPlatform: TargetPlatform,
     val focusTopic: String,
-    val includeWatermark: Boolean = false
+    val includeWatermark: Boolean = false,
+    val selectedAspectRatio: AspectRatioPreset = AspectRatioPreset.VERTICAL_9_16,
+    val selectedContainerFormat: ExportContainerFormat = ExportContainerFormat.MP4
 )
 
 sealed interface WorkspaceHistoryTarget {

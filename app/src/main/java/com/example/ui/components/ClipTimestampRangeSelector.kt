@@ -68,6 +68,7 @@ fun ClipTimestampRangeSelector(
     onSeekPreview: (Long) -> Unit,
     onPreviewClipRange: () -> Unit,
     onExportClipRange: () -> Unit,
+    isLoadingThumbnails: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val safeTotalMs = totalDurationMs.coerceAtLeast(1_500L)
@@ -144,6 +145,7 @@ fun ClipTimestampRangeSelector(
                     totalDurationMs = safeTotalMs,
                     startMs = clampedStart,
                     endMs = clampedEnd,
+                    isLoading = isLoadingThumbnails,
                     modifier = Modifier.fillMaxSize()
                 )
                 Canvas(modifier = Modifier.fillMaxSize()) {

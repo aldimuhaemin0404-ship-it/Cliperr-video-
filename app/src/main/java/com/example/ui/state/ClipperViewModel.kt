@@ -60,6 +60,7 @@ import com.example.domain.model.WorkspaceUndoEntry
 import com.example.media.AudioMoodAnalyzer
 import com.example.media.LocalSceneHighlight
 import com.example.media.MediaPlaybackCache
+import com.example.media.RemoteStreamProbeStatus
 import com.example.media.RoyaltyFreeMusicCatalog
 import com.example.media.SocialShareHelper
 import com.example.media.VideoMediaProcessor
@@ -94,6 +95,7 @@ data class StudioUiState(
     val linkInput: String = "",
     val selectedVideo: VideoMetadata? = null,
     val filmstripThumbnails: List<Bitmap> = emptyList(),
+    val isLoadingThumbnails: Boolean = false,
     val trimStartMs: Long = 0L,
     val trimEndMs: Long = 0L,
     val selectedFilter: VideoFilterPreset = VideoFilterPreset.NONE,
@@ -106,6 +108,8 @@ data class StudioUiState(
     val selectedLocalHighlightIndex: Int? = null,
     val isLoadingVideo: Boolean = false,
     val selectedPlatform: TargetPlatform = TargetPlatform.REELS_TIKTOK,
+    val selectedAspectRatio: AspectRatioPreset = AspectRatioPreset.VERTICAL_9_16,
+    val selectedContainerFormat: ExportContainerFormat = ExportContainerFormat.MP4,
     val focusTopic: String = "",
     val includeWatermark: Boolean = false,
     val isAnalyzing: Boolean = false,
@@ -119,6 +123,7 @@ data class EditorUiState(
     val segment: ClipSegment? = null,
     val projectSegments: List<ClipSegment> = emptyList(),
     val thumbnails: List<Bitmap> = emptyList(),
+    val isLoadingThumbnails: Boolean = false,
     val isLoading: Boolean = false,
     val isRegeneratingCaption: Boolean = false,
     val isGeneratingSubtitles: Boolean = false,
@@ -447,7 +452,9 @@ class ClipperViewModel(
             brightness = state.brightness,
             selectedPlatform = state.selectedPlatform,
             focusTopic = state.focusTopic,
-            includeWatermark = state.includeWatermark
+            includeWatermark = state.includeWatermark,
+            selectedAspectRatio = state.selectedAspectRatio,
+            selectedContainerFormat = state.selectedContainerFormat
         )
     }
 
@@ -594,7 +601,9 @@ class ClipperViewModel(
                             brightness = target.brightness,
                             selectedPlatform = target.selectedPlatform,
                             focusTopic = target.focusTopic,
-                            includeWatermark = target.includeWatermark
+                            includeWatermark = target.includeWatermark,
+                            selectedAspectRatio = target.selectedAspectRatio,
+                            selectedContainerFormat = target.selectedContainerFormat
                         )
                     }
                 }
@@ -674,6 +683,7 @@ class ClipperViewModel(
                                 streamStatusNote = resolved.statusNote
                             ),
                             filmstripThumbnails = cachedThumbs,
+                            isLoadingThumbnails = cachedThumbs.isEmpty(),
                             trimStartMs = 0L,
                             trimEndMs = initialEnd,
                             suggestedHighlights = emptyList(),
@@ -683,37 +693,48 @@ class ClipperViewModel(
                     _statusBannerMessage.value = "Stream ${resolved.platform.displayName} siap diputar lancar!"
 
                     studioThumbnailJob = viewModelScope.launch {
-                        val inspected = runCatching { mediaProcessor.extractMetadata(streamUri) }.getOrNull()
-                        val finalDuration = inspected?.durationMs?.takeIf { it > 1_000L } ?: resolved.durationMs
-                        val finalWidth = inspected?.width?.takeIf { it > 0 } ?: resolved.width
-                        val finalHeight = inspected?.height?.takeIf { it > 0 } ?: resolved.height
+                        try {
+                            val inspected = runCatching { mediaProcessor.extractMetadata(streamUri) }.getOrNull()
+                            val finalDuration = inspected?.durationMs?.takeIf { it > 1_000L } ?: resolved.durationMs
+                            val finalWidth = inspected?.width?.takeIf { it > 0 } ?: resolved.width
+                            val finalHeight = inspected?.height?.takeIf { it > 0 } ?: resolved.height
 
-                        val thumbs = if (cachedThumbs.isNotEmpty()) {
-                            cachedThumbs
-                        } else {
-                            runCatching {
-                                mediaProcessor.extractThumbnails(streamUri, finalDuration, count = 8)
-                            }.getOrDefault(emptyList())
-                        }
-
-                        _studioState.update { state ->
-                            val currentMeta = state.selectedVideo
-                            if (currentMeta?.uriString != streamUrl) return@update state
-                            val updatedEnd = if (state.trimEndMs <= 1_000L || state.trimEndMs > finalDuration) {
-                                minOf(finalDuration, state.selectedPlatform.maxRecommendedSec * 1000L)
-                                    .coerceAtLeast(minOf(finalDuration, 1_000L))
+                            val thumbs = if (cachedThumbs.isNotEmpty()) {
+                                cachedThumbs
                             } else {
-                                state.trimEndMs
+                                runCatching {
+                                    mediaProcessor.extractThumbnails(streamUri, finalDuration, count = 8)
+                                }.getOrDefault(emptyList())
                             }
-                            state.copy(
-                                selectedVideo = currentMeta.copy(
-                                    durationMs = finalDuration,
-                                    width = finalWidth,
-                                    height = finalHeight
-                                ),
-                                filmstripThumbnails = if (thumbs.isNotEmpty()) thumbs else state.filmstripThumbnails,
-                                trimEndMs = updatedEnd
-                            )
+
+                            _studioState.update { state ->
+                                val currentMeta = state.selectedVideo
+                                if (currentMeta?.uriString != streamUrl) return@update state
+                                val updatedEnd = if (state.trimEndMs <= 1_000L || state.trimEndMs > finalDuration) {
+                                    minOf(finalDuration, state.selectedPlatform.maxRecommendedSec * 1000L)
+                                        .coerceAtLeast(minOf(finalDuration, 1_000L))
+                                } else {
+                                    state.trimEndMs
+                                }
+                                state.copy(
+                                    selectedVideo = currentMeta.copy(
+                                        durationMs = finalDuration,
+                                        width = finalWidth,
+                                        height = finalHeight
+                                    ),
+                                    filmstripThumbnails = if (thumbs.isNotEmpty()) thumbs else state.filmstripThumbnails,
+                                    isLoadingThumbnails = false,
+                                    trimEndMs = updatedEnd
+                                )
+                            }
+                        } finally {
+                            _studioState.update { state ->
+                                if (state.selectedVideo?.uriString == streamUrl) {
+                                    state.copy(isLoadingThumbnails = false)
+                                } else {
+                                    state
+                                }
+                            }
                         }
                     }
                 } else {
@@ -735,6 +756,7 @@ class ClipperViewModel(
                                 streamStatusNote = resolved.statusNote
                             ),
                             filmstripThumbnails = emptyList(),
+                            isLoadingThumbnails = false,
                             trimStartMs = 0L,
                             trimEndMs = initialEnd,
                             suggestedHighlights = emptyList(),
@@ -993,6 +1015,7 @@ class ClipperViewModel(
                     streamStatusNote = "Video populer ${item.platform.displayName} siap diputar lancar!"
                 ),
                 filmstripThumbnails = cachedThumbs,
+                isLoadingThumbnails = cachedThumbs.isEmpty(),
                 trimStartMs = 0L,
                 trimEndMs = initialEnd,
                 suggestedHighlights = emptyList(),
@@ -1007,29 +1030,40 @@ class ClipperViewModel(
         _statusBannerMessage.value = "Memutar \"${item.title}\" sekarang!"
 
         studioThumbnailJob = viewModelScope.launch {
-            val inspected = runCatching { mediaProcessor.extractMetadata(streamUri) }.getOrNull()
-            val finalDuration = inspected?.durationMs?.takeIf { it > 1_000L } ?: item.durationMs
-            val finalWidth = inspected?.width?.takeIf { it > 0 } ?: item.width
-            val finalHeight = inspected?.height?.takeIf { it > 0 } ?: item.height
-            val thumbs = if (cachedThumbs.isNotEmpty()) {
-                cachedThumbs
-            } else {
-                runCatching {
-                    mediaProcessor.extractThumbnails(streamUri, finalDuration, count = 8)
-                }.getOrDefault(emptyList())
-            }
+            try {
+                val inspected = runCatching { mediaProcessor.extractMetadata(streamUri) }.getOrNull()
+                val finalDuration = inspected?.durationMs?.takeIf { it > 1_000L } ?: item.durationMs
+                val finalWidth = inspected?.width?.takeIf { it > 0 } ?: item.width
+                val finalHeight = inspected?.height?.takeIf { it > 0 } ?: item.height
+                val thumbs = if (cachedThumbs.isNotEmpty()) {
+                    cachedThumbs
+                } else {
+                    runCatching {
+                        mediaProcessor.extractThumbnails(streamUri, finalDuration, count = 8)
+                    }.getOrDefault(emptyList())
+                }
 
-            _studioState.update { state ->
-                val currentMeta = state.selectedVideo
-                if (currentMeta?.uriString != item.streamUrl) return@update state
-                state.copy(
-                    selectedVideo = currentMeta.copy(
-                        durationMs = finalDuration,
-                        width = finalWidth,
-                        height = finalHeight
-                    ),
-                    filmstripThumbnails = if (thumbs.isNotEmpty()) thumbs else state.filmstripThumbnails
-                )
+                _studioState.update { state ->
+                    val currentMeta = state.selectedVideo
+                    if (currentMeta?.uriString != item.streamUrl) return@update state
+                    state.copy(
+                        selectedVideo = currentMeta.copy(
+                            durationMs = finalDuration,
+                            width = finalWidth,
+                            height = finalHeight
+                        ),
+                        filmstripThumbnails = if (thumbs.isNotEmpty()) thumbs else state.filmstripThumbnails,
+                        isLoadingThumbnails = false
+                    )
+                }
+            } finally {
+                _studioState.update { state ->
+                    if (state.selectedVideo?.uriString == item.streamUrl) {
+                        state.copy(isLoadingThumbnails = false)
+                    } else {
+                        state
+                    }
+                }
             }
         }
     }
@@ -1038,7 +1072,7 @@ class ClipperViewModel(
         studioThumbnailJob?.cancel()
         viewModelScope.launch {
             _studioState.update {
-                it.copy(isLoadingVideo = true, errorMessage = null)
+                it.copy(isLoadingVideo = true, isLoadingThumbnails = false, errorMessage = null)
             }
             try {
                 val durableUri = mediaProcessor.resolveDurableLocalUri(uri)
@@ -1064,6 +1098,7 @@ class ClipperViewModel(
                     state.copy(
                         selectedVideo = mergedMeta,
                         filmstripThumbnails = cachedThumbs,
+                        isLoadingThumbnails = cachedThumbs.isEmpty(),
                         trimStartMs = 0L,
                         trimEndMs = initialEnd,
                         suggestedHighlights = emptyList(),
@@ -1078,13 +1113,24 @@ class ClipperViewModel(
 
                 if (cachedThumbs.isEmpty()) {
                     studioThumbnailJob = viewModelScope.launch {
-                        val thumbs = runCatching {
-                            mediaProcessor.extractThumbnails(durableUri, mergedMeta.durationMs, count = 8)
-                        }.getOrDefault(emptyList())
-                        if (thumbs.isNotEmpty()) {
+                        try {
+                            val thumbs = runCatching {
+                                mediaProcessor.extractThumbnails(durableUri, mergedMeta.durationMs, count = 8)
+                            }.getOrDefault(emptyList())
                             _studioState.update { state ->
                                 if (state.selectedVideo?.uriString == mergedMeta.uriString) {
-                                    state.copy(filmstripThumbnails = thumbs)
+                                    state.copy(
+                                        filmstripThumbnails = if (thumbs.isNotEmpty()) thumbs else state.filmstripThumbnails,
+                                        isLoadingThumbnails = false
+                                    )
+                                } else {
+                                    state
+                                }
+                            }
+                        } finally {
+                            _studioState.update { state ->
+                                if (state.selectedVideo?.uriString == mergedMeta.uriString) {
+                                    state.copy(isLoadingThumbnails = false)
                                 } else {
                                     state
                                 }
@@ -1099,6 +1145,7 @@ class ClipperViewModel(
                 _studioState.update {
                     it.copy(
                         isLoadingVideo = false,
+                        isLoadingThumbnails = false,
                         errorMessage = "File video tidak dapat dibaca atau izin dokumen telah berakhir. Pilih ulang file video MP4/MOV/MKV melalui Galeri atau Pilih File / Folder."
                     )
                 }
@@ -1149,6 +1196,7 @@ class ClipperViewModel(
                     width = newWidth,
                     height = newHeight
                 ),
+                isLoadingThumbnails = shouldExtractThumbs || state.isLoadingThumbnails,
                 trimStartMs = updatedStart,
                 trimEndMs = updatedEnd
             )
@@ -1157,13 +1205,24 @@ class ClipperViewModel(
         val thumbDuration = resolvedDurationForThumbs
         if (shouldExtractThumbs && thumbDuration != null && studioThumbnailJob?.isActive != true) {
             studioThumbnailJob = viewModelScope.launch {
-                val thumbs = runCatching {
-                    mediaProcessor.extractThumbnails(Uri.parse(uriString), thumbDuration, count = 8)
-                }.getOrDefault(emptyList())
-                if (thumbs.isNotEmpty()) {
+                try {
+                    val thumbs = runCatching {
+                        mediaProcessor.extractThumbnails(Uri.parse(uriString), thumbDuration, count = 8)
+                    }.getOrDefault(emptyList())
                     _studioState.update { state ->
-                        if (state.selectedVideo?.uriString == uriString && state.filmstripThumbnails.isEmpty()) {
-                            state.copy(filmstripThumbnails = thumbs)
+                        if (state.selectedVideo?.uriString == uriString) {
+                            state.copy(
+                                filmstripThumbnails = if (thumbs.isNotEmpty()) thumbs else state.filmstripThumbnails,
+                                isLoadingThumbnails = false
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                } finally {
+                    _studioState.update { state ->
+                        if (state.selectedVideo?.uriString == uriString) {
+                            state.copy(isLoadingThumbnails = false)
                         } else {
                             state
                         }
@@ -1207,7 +1266,8 @@ class ClipperViewModel(
                         state.copy(
                             project = updatedProject,
                             segment = clampedSeg,
-                            thumbnails = if (thumbs.isNotEmpty()) thumbs else state.thumbnails
+                            thumbnails = if (thumbs.isNotEmpty()) thumbs else state.thumbnails,
+                            isLoadingThumbnails = false
                         )
                     }
                     updatedSegForSync?.let { clampedSeg ->
@@ -1302,7 +1362,12 @@ class ClipperViewModel(
 
     fun updateTargetPlatform(platform: TargetPlatform) {
         val before = captureStudioSnapshot()
-        _studioState.update { it.copy(selectedPlatform = platform) }
+        _studioState.update {
+            it.copy(
+                selectedPlatform = platform,
+                selectedAspectRatio = platform.defaultRatio
+            )
+        }
         val after = captureStudioSnapshot()
         recordStudioHistory(
             label = "Platform ${platform.displayName}",
@@ -1310,6 +1375,49 @@ class ClipperViewModel(
             before = before,
             after = after
         )
+    }
+
+    fun updateStudioAspectRatio(ratio: AspectRatioPreset) {
+        val before = captureStudioSnapshot()
+        _studioState.update { it.copy(selectedAspectRatio = ratio) }
+        val after = captureStudioSnapshot()
+        recordStudioHistory(
+            label = "Rasio ${ratio.label}",
+            actionCategory = "studio_aspect_ratio",
+            before = before,
+            after = after
+        )
+    }
+
+    fun updateStudioContainerFormat(format: ExportContainerFormat) {
+        val before = captureStudioSnapshot()
+        _studioState.update { it.copy(selectedContainerFormat = format) }
+        val after = captureStudioSnapshot()
+        recordStudioHistory(
+            label = "Format ${format.shortLabel}",
+            actionCategory = "studio_container_format",
+            before = before,
+            after = after
+        )
+    }
+
+    fun clearSelectedVideoForStudio() {
+        studioThumbnailJob?.cancel()
+        _studioState.update {
+            it.copy(
+                selectedVideo = null,
+                filmstripThumbnails = emptyList(),
+                isLoadingThumbnails = false,
+                trimStartMs = 0L,
+                trimEndMs = 0L,
+                suggestedHighlights = emptyList(),
+                localSceneHighlights = emptyList(),
+                selectedLocalHighlightIndex = null,
+                localHighlightStatus = "Upload video untuk mulai analisis.",
+                errorMessage = null
+            )
+        }
+        _statusBannerMessage.value = "Klip dihapus dari workspace. Pilih video lain untuk mulai."
     }
 
     fun updateFocusTopic(topic: String) {
@@ -1572,12 +1680,13 @@ class ClipperViewModel(
                     hashtags = "#AIClipper #ClipManual #Shorts",
                     startMs = current.trimStartMs,
                     endMs = current.trimEndMs,
-                    aspectRatio = current.selectedPlatform.defaultRatio,
+                    aspectRatio = current.selectedAspectRatio,
                     tone = CaptionTone.ENERGETIC,
                     videoFilter = current.selectedFilter,
                     brightness = current.brightness,
                     showSubtitles = false,
                     includeWatermark = current.includeWatermark,
+                    containerFormat = current.selectedContainerFormat,
                     isPlaceholderAi = false
                 )
                 val savedProjectId = projectRepository.saveProjectWithSegments(project) { projId ->
@@ -1595,7 +1704,8 @@ class ClipperViewModel(
                 )
 
                 val sourceUri = Uri.parse(video.uriString)
-                val isUneditedFullVideo = current.selectedFilter == VideoFilterPreset.NONE &&
+                val isUneditedFullVideo = current.selectedContainerFormat == ExportContainerFormat.MP4 &&
+                    current.selectedFilter == VideoFilterPreset.NONE &&
                     kotlin.math.abs(current.brightness) < 0.01f &&
                     !current.includeWatermark &&
                     current.trimStartMs <= 500L &&
@@ -1691,9 +1801,24 @@ class ClipperViewModel(
 
     fun prepareManualClipForExportSettings(onReady: (Long) -> Unit) {
         val current = _studioState.value
-        val video = current.selectedVideo ?: return
+        val video = current.selectedVideo
+        if (video == null) {
+            viewModelScope.launch {
+                val existingSeg = _editorState.value.segment
+                    ?: projects.value.firstOrNull()?.let { proj ->
+                        projectRepository.getSegmentsForProject(proj.id).firstOrNull()
+                    }
+                if (existingSeg != null) {
+                    loadSegmentForEditor(existingSeg.id)
+                    onReady(existingSeg.id)
+                } else {
+                    _statusBannerMessage.value = "Pilih video dari galeri atau tempel link terlebih dahulu."
+                }
+            }
+            return
+        }
         if (!video.hasPlayableStream) {
-            _statusBannerMessage.value = "Tautkan file video lokal atau URL stream video langsung untuk memilih rasio & ekspor."
+            _statusBannerMessage.value = "Tautkan file video lokal atau URL stream video langsung untuk membuka Editor & Subtitle."
             return
         }
         viewModelScope.launch {
@@ -1723,12 +1848,13 @@ class ClipperViewModel(
                     hashtags = "#AIClipper #ClipManual #Shorts",
                     startMs = current.trimStartMs,
                     endMs = current.trimEndMs,
-                    aspectRatio = current.selectedPlatform.defaultRatio,
+                    aspectRatio = current.selectedAspectRatio,
                     tone = CaptionTone.ENERGETIC,
                     videoFilter = current.selectedFilter,
                     brightness = current.brightness,
                     showSubtitles = true,
                     includeWatermark = current.includeWatermark,
+                    containerFormat = current.selectedContainerFormat,
                     isPlaceholderAi = false
                 )
                 val savedProjectId = projectRepository.saveProjectWithSegments(project) { projId ->
@@ -1744,7 +1870,7 @@ class ClipperViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to prepare manual clip for export settings", e)
-                _statusBannerMessage.value = "Pengaturan ekspor belum siap. Silakan coba sekali lagi."
+                _statusBannerMessage.value = "Pengaturan editor belum siap. Silakan coba sekali lagi."
             }
         }
     }
@@ -1855,18 +1981,64 @@ class ClipperViewModel(
         viewModelScope.launch {
             val project = projectRepository.getProject(projectId) ?: return@launch
             if (project.hasPlayableStream) {
-                val isStale = withContext(Dispatchers.IO) {
+                val isStaleLocal = withContext(Dispatchers.IO) {
                     mediaProcessor.isDefinitelyStaleLocalUri(project.sourceUri)
                 }
-                if (isStale) {
-                    val downgraded = project.copy(hasPlayableStream = false)
-                    projectRepository.updateProject(downgraded)
-                    if (_editorState.value.project?.id == projectId) {
-                        _editorState.update { it.copy(project = downgraded) }
-                    }
+                val isRejectedRemote = if (!isStaleLocal &&
+                    (project.sourceUri.startsWith("http://", ignoreCase = true) ||
+                        project.sourceUri.startsWith("https://", ignoreCase = true))
+                ) {
+                    mediaProcessor.probeRemoteStreamStatus(project.sourceUri) == RemoteStreamProbeStatus.UNPLAYABLE_REJECTED
+                } else {
+                    false
+                }
+                if (isStaleLocal || isRejectedRemote) {
+                    downgradeProjectStreamToWebMode(projectId)
                 }
             }
         }
+    }
+
+    fun downgradeProjectStreamToWebMode(projectId: Long, notice: String? = null) {
+        viewModelScope.launch {
+            val existing = projectRepository.getProject(projectId) ?: return@launch
+            val downgraded = if (existing.hasPlayableStream) {
+                existing.copy(hasPlayableStream = false).also {
+                    projectRepository.updateProject(it)
+                    firestoreRepository?.let { repo ->
+                        viewModelScope.launch { repo.upsertProject(it) }
+                    }
+                }
+            } else {
+                existing
+            }
+            _editorState.update { state ->
+                if (state.project?.id == projectId) {
+                    state.copy(
+                        project = downgraded,
+                        isLoadingThumbnails = false
+                    )
+                } else {
+                    state
+                }
+            }
+            notice?.let { _statusBannerMessage.value = it }
+        }
+    }
+
+    fun downgradeStudioVideoToWebMode(notice: String? = null) {
+        studioThumbnailJob?.cancel()
+        _studioState.update { state ->
+            val current = state.selectedVideo ?: return@update state
+            state.copy(
+                selectedVideo = current.copy(
+                    hasPlayableStream = false,
+                    streamStatusNote = notice ?: "Tautan media sosial membatasi pemutaran stream langsung. Gunakan Mode Web atau Pilih Video Lokal."
+                ),
+                isLoadingThumbnails = false
+            )
+        }
+        notice?.let { _statusBannerMessage.value = it }
     }
 
     fun deleteProject(projectId: Long) {
@@ -1917,13 +2089,13 @@ class ClipperViewModel(
     fun loadSegmentForEditor(segmentId: Long) {
         editorThumbnailJob?.cancel()
         viewModelScope.launch {
-            _editorState.update { it.copy(isLoading = true, errorMessage = null) }
+            _editorState.update { it.copy(isLoading = true, isLoadingThumbnails = false, errorMessage = null) }
             try {
                 val segment = projectRepository.getSegment(segmentId)
                 val project = segment?.let { projectRepository.getProject(it.projectId) }
                 if (segment == null || project == null) {
                     _editorState.update {
-                        it.copy(isLoading = false, errorMessage = "Klip tidak ditemukan.")
+                        it.copy(isLoading = false, isLoadingThumbnails = false, errorMessage = "Klip tidak ditemukan.")
                     }
                     return@launch
                 }
@@ -1949,6 +2121,7 @@ class ClipperViewModel(
                 } else {
                     emptyList()
                 }
+                val shouldExtractThumbs = effectiveProject.hasPlayableStream && cachedThumbs.isEmpty()
 
                 // Langsung buka Editor tanpa memblokir UI oleh ekstraksi frame
                 _editorState.value = EditorUiState(
@@ -1956,23 +2129,50 @@ class ClipperViewModel(
                     segment = segment,
                     projectSegments = if (allProjectSegments.isEmpty()) listOf(segment) else allProjectSegments,
                     thumbnails = cachedThumbs,
+                    isLoadingThumbnails = shouldExtractThumbs,
                     isLoading = false,
                     isPlaceholderAi = segment.isPlaceholderAi
                 )
 
-                if (effectiveProject.hasPlayableStream && cachedThumbs.isEmpty()) {
+                val isRemoteHttp = effectiveProject.sourceUri.startsWith("http://", ignoreCase = true) ||
+                    effectiveProject.sourceUri.startsWith("https://", ignoreCase = true)
+
+                if (shouldExtractThumbs || (effectiveProject.hasPlayableStream && isRemoteHttp)) {
                     editorThumbnailJob = viewModelScope.launch {
-                        val thumbs = runCatching {
-                            mediaProcessor.extractThumbnails(
-                                sourceUri,
-                                effectiveProject.durationMs,
-                                count = 8
-                            )
-                        }.getOrDefault(emptyList())
-                        if (thumbs.isNotEmpty()) {
+                        try {
+                            if (isRemoteHttp) {
+                                val status = mediaProcessor.probeRemoteStreamStatus(effectiveProject.sourceUri)
+                                if (status == RemoteStreamProbeStatus.UNPLAYABLE_REJECTED) {
+                                    downgradeProjectStreamToWebMode(
+                                        projectId = effectiveProject.id,
+                                        notice = "Tautan media sosial membatasi pemutaran stream langsung. Gunakan Mode Web atau Pilih Video Lokal."
+                                    )
+                                    return@launch
+                                }
+                            }
+                            if (shouldExtractThumbs) {
+                                val thumbs = runCatching {
+                                    mediaProcessor.extractThumbnails(
+                                        sourceUri,
+                                        effectiveProject.durationMs,
+                                        count = 8
+                                    )
+                                }.getOrDefault(emptyList())
+                                _editorState.update { state ->
+                                    if (state.segment?.id == segmentId) {
+                                        state.copy(
+                                            thumbnails = if (thumbs.isNotEmpty()) thumbs else state.thumbnails,
+                                            isLoadingThumbnails = false
+                                        )
+                                    } else {
+                                        state
+                                    }
+                                }
+                            }
+                        } finally {
                             _editorState.update { state ->
                                 if (state.segment?.id == segmentId) {
-                                    state.copy(thumbnails = thumbs)
+                                    state.copy(isLoadingThumbnails = false)
                                 } else {
                                     state
                                 }
@@ -1985,7 +2185,11 @@ class ClipperViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to load clip editor", e)
                 _editorState.update {
-                    it.copy(isLoading = false, errorMessage = "Editor klip belum dapat dibuka. Silakan pilih klip lagi.")
+                    it.copy(
+                        isLoading = false,
+                        isLoadingThumbnails = false,
+                        errorMessage = "Editor klip belum dapat dibuka. Silakan pilih klip lagi."
+                    )
                 }
             }
         }
@@ -4080,12 +4284,13 @@ class ClipperViewModel(
                     hashtags = "#AIClipper #ClipManual #Shorts",
                     startMs = current.trimStartMs,
                     endMs = current.trimEndMs,
-                    aspectRatio = current.selectedPlatform.defaultRatio,
+                    aspectRatio = current.selectedAspectRatio,
                     tone = CaptionTone.ENERGETIC,
                     videoFilter = current.selectedFilter,
                     brightness = current.brightness,
                     showSubtitles = true,
                     includeWatermark = current.includeWatermark,
+                    containerFormat = current.selectedContainerFormat,
                     isPlaceholderAi = false
                 )
                 val savedProjectId = projectRepository.saveProjectWithSegments(project) { projId ->

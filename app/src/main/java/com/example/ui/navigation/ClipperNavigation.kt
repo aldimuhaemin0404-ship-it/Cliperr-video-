@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,12 +19,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -61,6 +73,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -87,6 +100,8 @@ import com.example.ui.auth.signOut
 import com.example.ui.components.BackgroundRenderQueueStrip
 import com.example.ui.components.ExportProgressBanner
 import com.example.ui.components.SocialShareBottomSheet
+import com.example.ui.components.StudioHelpDialog
+import com.example.ui.components.StudioSettingsDialog
 import com.example.ui.screens.AiAnalysisProgressScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BatchQueueScreen
@@ -100,13 +115,16 @@ import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.StudioScreen
 import com.example.ui.screens.WebPortalScreen
 import com.example.ui.state.ClipperViewModel
+import com.example.ui.theme.ActionButtonGradient
 import com.example.ui.theme.CosmicBackground
 import com.example.ui.theme.CosmicOutline
 import com.example.ui.theme.CosmicSurface
+import com.example.ui.theme.CosmicSurfaceElevated
 import com.example.ui.theme.FuturisticBlue
 import com.example.ui.theme.FuturisticCyan
 import com.example.ui.theme.NeonMagenta
 import com.example.ui.theme.NeonPurple
+import com.example.ui.theme.StudioGold
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -117,7 +135,7 @@ const val ROUTE_EXPLORE = "explore"
 const val ROUTE_ANALYZING = "analyzing"
 const val ROUTE_PROJECTS = "projects"
 const val ROUTE_EXPORTS = "exports"
-const val ROUTE_EDITOR = "editor/{segmentId}"
+const val ROUTE_EDITOR = "editor/{segmentId}?tool={tool}"
 const val ROUTE_EXPORT_SETTINGS = "export_settings/{segmentId}"
 const val ROUTE_EXPORT_SUCCESS = "export_success"
 const val ROUTE_BATCH_QUEUE = "batch_queue"
@@ -288,6 +306,8 @@ private fun AuthenticatedAiClipperContent(
 
     val snackbarHostState = remember { SnackbarHostState() }
     var lastCompletedExport by remember { mutableStateOf<ExportedClip?>(null) }
+    var showSidebarSettingsDialog by remember { mutableStateOf(false) }
+    var showSidebarHelpDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -349,14 +369,15 @@ private fun AuthenticatedAiClipperContent(
             .fillMaxSize()
             .background(CosmicBackground)
     ) {
-        val useNavRail = maxWidth >= 600.dp
+        val useExpandedSidebar = maxWidth >= 840.dp
+        val useNavRail = maxWidth in 600.dp..839.dp
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             containerColor = CosmicBackground,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
-                if (isTopLevel && !useNavRail) {
+                if (isTopLevel && !useNavRail && !useExpandedSidebar) {
                     AldiBottomBar(
                         currentRoute = currentRoute,
                         exportedCount = exportedClips.size,
@@ -387,7 +408,63 @@ private fun AuthenticatedAiClipperContent(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (isTopLevel && useNavRail) {
+                if (isTopLevel && useExpandedSidebar) {
+                    V10StudioExpandedSidebar(
+                        currentRoute = currentRoute,
+                        exportedCount = exportedClips.size,
+                        batchQueueCount = batchQueue.size + exportRenderQueue.count { it.isPendingOrActive },
+                        onDashboardClick = {
+                            navController.navigate(ROUTE_STUDIO) {
+                                popUpTo(ROUTE_STUDIO) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        onClipEditorClick = {
+                            viewModel.prepareManualClipForExportSettings { segId ->
+                                navController.navigate("editor/$segId?tool=trim")
+                            }
+                        },
+                        onSubtitleStudioClick = {
+                            viewModel.prepareManualClipForExportSettings { segId ->
+                                navController.navigate("editor/$segId?tool=subtitle")
+                            }
+                        },
+                        onAiAutoClipClick = {
+                            if (studioState.selectedVideo != null) {
+                                startAnalysisFlow()
+                            } else {
+                                navController.navigate(ROUTE_STUDIO) {
+                                    popUpTo(ROUTE_STUDIO) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                                viewModel.postStatusMessage("Pilih video terlebih dahulu untuk menggunakan AI Auto Clip.")
+                            }
+                        },
+                        onExportStudioClick = {
+                            navController.navigate(ROUTE_EXPORTS) {
+                                popUpTo(ROUTE_STUDIO) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        onMyProjectsClick = {
+                            navController.navigate(ROUTE_PROJECTS) {
+                                popUpTo(ROUTE_STUDIO) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        onSettingsClick = { showSidebarSettingsDialog = true },
+                        onHelpClick = { showSidebarHelpDialog = true },
+                        onBatchCloudClick = {
+                            navController.navigate(ROUTE_BATCH_QUEUE) {
+                                launchSingleTop = true
+                            }
+                        }
+                    )
+                } else if (isTopLevel && useNavRail) {
                     NavigationRail(
                         modifier = Modifier
                             .fillMaxHeight()
@@ -586,6 +663,26 @@ private fun AuthenticatedAiClipperContent(
                                         viewModel.enqueueManualStudioClipForBackgroundExport(autoStart = true)
                                     },
                                     onPlatformSelected = viewModel::updateTargetPlatform,
+                                    onAspectRatioSelected = viewModel::updateStudioAspectRatio,
+                                    onContainerFormatSelected = viewModel::updateStudioContainerFormat,
+                                    onClearSelectedVideo = viewModel::clearSelectedVideoForStudio,
+                                    onOpenClipEditor = {
+                                        viewModel.prepareManualClipForExportSettings { segId ->
+                                            navController.navigate("editor/$segId?tool=trim")
+                                        }
+                                    },
+                                    onOpenSubtitleStudio = {
+                                        viewModel.prepareManualClipForExportSettings { segId ->
+                                            navController.navigate("editor/$segId?tool=subtitle")
+                                        }
+                                    },
+                                    onOpenExportsGallery = {
+                                        navController.navigate(ROUTE_EXPORTS) {
+                                            popUpTo(ROUTE_STUDIO) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    },
                                     onFocusTopicChanged = viewModel::updateFocusTopic,
                                     onWatermarkChanged = viewModel::updateStudioWatermark,
                                     onAnalyzeClick = startAnalysisFlow,
@@ -611,6 +708,11 @@ private fun AuthenticatedAiClipperContent(
                                         navController.navigate(ROUTE_WEB_PORTAL) {
                                             launchSingleTop = true
                                         }
+                                    },
+                                    onSwitchToWebMode = {
+                                        viewModel.downgradeStudioVideoToWebMode(
+                                            "Mode Web aktif untuk tautan media sosial. Ketuk Buka di Browser atau Pilih Video Lokal."
+                                        )
                                     },
                                     userDisplayName = userDisplayName,
                                     cloudSyncState = cloudSyncState,
@@ -795,10 +897,16 @@ private fun AuthenticatedAiClipperContent(
                             composable(
                                 route = ROUTE_EDITOR,
                                 arguments = listOf(
-                                    navArgument("segmentId") { type = NavType.LongType }
+                                    navArgument("segmentId") { type = NavType.LongType },
+                                    navArgument("tool") {
+                                        type = NavType.StringType
+                                        nullable = true
+                                        defaultValue = "trim"
+                                    }
                                 )
                             ) { backStack ->
                                 val segmentId = backStack.arguments?.getLong("segmentId") ?: 0L
+                                val initialTool = backStack.arguments?.getString("tool")
                                 LaunchedEffect(segmentId) {
                                     if (editorState.segment?.id != segmentId) {
                                         viewModel.loadSegmentForEditor(segmentId)
@@ -820,6 +928,7 @@ private fun AuthenticatedAiClipperContent(
                                 ClipEditorScreen(
                                     editorState = editorState,
                                     exportProgress = exportProgress,
+                                    initialTool = initialTool,
                                     undoState = undoHistoryState,
                                     onUndo = viewModel::undoGlobal,
                                     onRedo = viewModel::redoGlobal,
@@ -883,6 +992,12 @@ private fun AuthenticatedAiClipperContent(
                                         viewModel.enqueueActiveEditorSegmentForBackgroundExport(autoStart = true)
                                     },
                                     onAttachLocalVideo = viewModel::attachLocalVideoToProject,
+                                    onSwitchToWebMode = { projId ->
+                                        viewModel.downgradeProjectStreamToWebMode(
+                                            projId,
+                                            "Mode Web aktif. Ketuk Buka di Browser atau Pilih Video Lokal."
+                                        )
+                                    },
                                     onCancelExport = viewModel::cancelExport,
                                     onDismissExportBanner = viewModel::resetExportState,
                                     onOpenExports = {
@@ -1002,6 +1117,237 @@ private fun AuthenticatedAiClipperContent(
                 onSaveToGallery = viewModel::saveExportToGallery,
                 onShareLaunched = viewModel::postStatusMessage
             )
+        }
+
+        if (showSidebarSettingsDialog) {
+            StudioSettingsDialog(
+                userDisplayName = userDisplayName,
+                cloudSyncState = cloudSyncState,
+                onDismiss = { showSidebarSettingsDialog = false },
+                onOpenCloudUpdates = {
+                    viewModel.triggerCloudAutoUpdate(silent = false)
+                },
+                onOpenBatchQueue = {
+                    navController.navigate(ROUTE_BATCH_QUEUE) { launchSingleTop = true }
+                },
+                onOpenWebStudio = {
+                    navController.navigate(ROUTE_WEB_PORTAL) { launchSingleTop = true }
+                },
+                onSignOut = {
+                    signOut(
+                        context = context,
+                        credentialManager = credentialManager,
+                        scope = scope,
+                        onBeforeSignOut = { viewModel.prepareForSignOut() },
+                        onSignOutComplete = onSignOutComplete
+                    )
+                }
+            )
+        }
+
+        if (showSidebarHelpDialog) {
+            StudioHelpDialog(onDismiss = { showSidebarHelpDialog = false })
+        }
+    }
+}
+
+@Composable
+private fun V10StudioExpandedSidebar(
+    currentRoute: String?,
+    exportedCount: Int,
+    batchQueueCount: Int,
+    onDashboardClick: () -> Unit,
+    onClipEditorClick: () -> Unit,
+    onSubtitleStudioClick: () -> Unit,
+    onAiAutoClipClick: () -> Unit,
+    onExportStudioClick: () -> Unit,
+    onMyProjectsClick: () -> Unit,
+    onSettingsClick: () -> Unit,
+    onHelpClick: () -> Unit,
+    onBatchCloudClick: () -> Unit
+) {
+    Surface(
+        color = CosmicSurface,
+        border = BorderStroke(1.dp, CosmicOutline.copy(alpha = 0.65f)),
+        modifier = Modifier
+            .width(204.dp)
+            .fillMaxHeight()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            SidebarNavItem(
+                label = stringResource(R.string.v10_nav_dashboard),
+                icon = Icons.Filled.Home,
+                selected = currentRoute == ROUTE_STUDIO,
+                onClick = onDashboardClick,
+                testTag = "nav_studio"
+            )
+            SidebarNavItem(
+                label = stringResource(R.string.v10_nav_clip_editor),
+                icon = Icons.Filled.ContentCut,
+                selected = false,
+                onClick = onClipEditorClick,
+                testTag = "sidebar_clip_editor"
+            )
+            SidebarNavItem(
+                label = stringResource(R.string.v10_nav_subtitle_studio),
+                icon = Icons.Filled.Subtitles,
+                selected = false,
+                onClick = onSubtitleStudioClick,
+                testTag = "sidebar_subtitle_studio"
+            )
+            SidebarNavItem(
+                label = stringResource(R.string.v10_nav_ai_autoclip),
+                icon = Icons.Filled.Memory,
+                selected = false,
+                onClick = onAiAutoClipClick,
+                testTag = "sidebar_ai_autoclip"
+            )
+            SidebarNavItem(
+                label = stringResource(R.string.v10_nav_export_studio),
+                icon = Icons.Filled.Download,
+                selected = currentRoute == ROUTE_EXPORTS,
+                badgeCount = exportedCount,
+                onClick = onExportStudioClick,
+                testTag = "nav_exports"
+            )
+            SidebarNavItem(
+                label = stringResource(R.string.v10_nav_my_projects),
+                icon = Icons.Filled.Folder,
+                selected = currentRoute == ROUTE_PROJECTS,
+                onClick = onMyProjectsClick,
+                testTag = "nav_clips"
+            )
+            SidebarNavItem(
+                label = stringResource(R.string.v10_nav_settings),
+                icon = Icons.Filled.Settings,
+                selected = false,
+                onClick = onSettingsClick,
+                testTag = "sidebar_settings"
+            )
+            SidebarNavItem(
+                label = stringResource(R.string.v10_nav_help),
+                icon = Icons.AutoMirrored.Filled.HelpOutline,
+                selected = false,
+                onClick = onHelpClick,
+                testTag = "sidebar_help"
+            )
+
+            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Glowing Cloud Batch & Studio Pro bottom card (functional replacement for promo card)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = CosmicSurfaceElevated,
+                border = BorderStroke(1.2.dp, NeonPurple.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onBatchCloudClick)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.RocketLaunch,
+                        contentDescription = null,
+                        tint = StudioGold,
+                        modifier = Modifier.size(30.dp)
+                    )
+                    Text(
+                        text = "Cloud & Batch Studio",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = if (batchQueueCount > 0) "$batchQueueCount antrean aktif" else "Proses multi-video & Cloud AI",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = StudioGold,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Buka Antrean",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color(0xFF1E1300),
+                            modifier = Modifier.padding(vertical = 7.dp, horizontal = 10.dp),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SidebarNavItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    badgeCount: Int = 0
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) Color.Transparent else Color.Transparent,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (selected) Modifier.background(ActionButtonGradient) else Modifier
+                )
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                    ),
+                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (badgeCount > 0) {
+                    Badge { Text(badgeCount.toString()) }
+                }
+            }
         }
     }
 }

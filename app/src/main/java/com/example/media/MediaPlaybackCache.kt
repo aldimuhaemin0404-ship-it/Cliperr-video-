@@ -63,6 +63,12 @@ object MediaPlaybackCache {
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
             .setUserAgent(CHROME_MOBILE_USER_AGENT)
+            .setDefaultRequestProperties(
+                mapOf(
+                    "Accept" to "*/*",
+                    "Accept-Encoding" to "identity"
+                )
+            )
     }
 
     fun buildCacheDataSourceFactory(context: Context): CacheDataSource.Factory {

@@ -188,11 +188,23 @@ class SocialLinkResolver(
         val candidateStream = htmlMeta.videoStreamUrl
             ?.let { UrlSecurityValidator.normalizeAndValidateExternalHttpUrl(it) }
             ?.takeIf { candidate ->
-                isLikelyPlayableVideoUrl(candidate) || inspectUrlHeaders(candidate).isDirectVideo
+                verifyPlayableVideoStream(candidate).isDirectVideo
+            }
+
+        val cleanedHtmlTitle = htmlMeta.title
+            ?.takeIf { it.isNotBlank() }
+            ?.takeUnless { raw ->
+                val normalized = raw.trim().lowercase(Locale.ROOT)
+                normalized == "tiktok - make your day" ||
+                    normalized == "tiktok" ||
+                    normalized == "instagram" ||
+                    normalized == "facebook" ||
+                    normalized == "x" ||
+                    normalized == "twitter"
             }
 
         val resolvedTitle = oEmbed?.title?.takeIf { it.isNotBlank() }
-            ?: htmlMeta.title?.takeIf { it.isNotBlank() }
+            ?: cleanedHtmlTitle
             ?: "Video ${resolvedPlatform.displayName}"
 
         val resolvedAuthor = oEmbed?.authorName?.takeIf { it.isNotBlank() }
@@ -234,28 +246,34 @@ class SocialLinkResolver(
         val isDirectVideo: Boolean
     )
 
+    private fun isNonVideoErrorBody(contentType: String): Boolean {
+        return contentType.contains("text/html") ||
+            contentType.contains("application/xhtml") ||
+            contentType.contains("application/json") ||
+            contentType.contains("text/plain")
+    }
+
     private fun isDirectVideoHeaderMatch(
         resolvedUrl: String,
         contentType: String,
         contentDisposition: String
     ): Boolean {
+        if (isNonVideoErrorBody(contentType)) return false
         val normalizedUrl = resolvedUrl.lowercase(Locale.ROOT).substringBefore('?')
         val normalizedDisp = contentDisposition.lowercase(Locale.ROOT)
         return contentType.startsWith("video/") ||
             contentType.contains("mpegurl") ||
             contentType.contains("dash+xml") ||
+            contentType.contains("octet-stream") ||
             DIRECT_VIDEO_EXTENSIONS.any { ext ->
                 normalizedUrl.endsWith(ext) || normalizedDisp.contains(ext)
-            }
+            } ||
+            isLikelyPlayableVideoUrl(resolvedUrl)
     }
 
     private fun inspectUrlHeaders(url: String): UrlHeaderInfo {
         if (!UrlSecurityValidator.isSafeExternalHttpUrl(url)) {
             return UrlHeaderInfo(finalUrl = url, contentType = "", isDirectVideo = false)
-        }
-        val lowerPath = url.lowercase(Locale.ROOT).substringBefore('?')
-        if (DIRECT_VIDEO_EXTENSIONS.any { lowerPath.endsWith(it) }) {
-            return UrlHeaderInfo(finalUrl = url, contentType = "video/mp4", isDirectVideo = true)
         }
 
         val headResult = runCatching {
@@ -263,6 +281,7 @@ class SocialLinkResolver(
                 .url(url)
                 .head()
                 .header("User-Agent", MOBILE_USER_AGENT)
+                .header("Accept", "*/*")
                 .build()
             client.newCall(request).execute().use { response ->
                 val resolvedUrl = response.request.url.toString()
@@ -271,8 +290,8 @@ class SocialLinkResolver(
                 }
                 val contentType = response.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
                 val contentDisposition = response.header("Content-Disposition").orEmpty()
-                val isVideo = isDirectVideoHeaderMatch(resolvedUrl, contentType, contentDisposition)
-                if (response.isSuccessful || isVideo) {
+                if (response.isSuccessful) {
+                    val isVideo = isDirectVideoHeaderMatch(resolvedUrl, contentType, contentDisposition)
                     UrlHeaderInfo(resolvedUrl, contentType, isVideo)
                 } else {
                     null
@@ -280,13 +299,22 @@ class SocialLinkResolver(
             }
         }.getOrNull()
 
-        if (headResult != null) return headResult
+        if (headResult != null && headResult.isDirectVideo) return headResult
 
+        return verifyPlayableVideoStream(url)
+    }
+
+    private fun verifyPlayableVideoStream(url: String): UrlHeaderInfo {
+        if (!UrlSecurityValidator.isSafeExternalHttpUrl(url)) {
+            return UrlHeaderInfo(finalUrl = url, contentType = "", isDirectVideo = false)
+        }
         return runCatching {
             val rangeRequest = Request.Builder()
                 .url(url)
                 .get()
-                .header("Range", "bytes=0-0")
+                .header("Range", "bytes=0-1023")
+                .header("Accept", "*/*")
+                .header("Accept-Encoding", "identity")
                 .header("User-Agent", MOBILE_USER_AGENT)
                 .build()
             client.newCall(rangeRequest).execute().use { response ->
@@ -294,9 +322,21 @@ class SocialLinkResolver(
                 if (!UrlSecurityValidator.isSafeExternalHttpUrl(resolvedUrl)) {
                     return@use UrlHeaderInfo(finalUrl = url, contentType = "", isDirectVideo = false)
                 }
+                if (!response.isSuccessful) {
+                    return@use UrlHeaderInfo(resolvedUrl, response.header("Content-Type").orEmpty(), isDirectVideo = false)
+                }
                 val contentType = response.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
                 val contentDisposition = response.header("Content-Disposition").orEmpty()
-                val isVideo = isDirectVideoHeaderMatch(resolvedUrl, contentType, contentDisposition)
+                val headerMatch = isDirectVideoHeaderMatch(resolvedUrl, contentType, contentDisposition)
+                val bodyPreview = runCatching {
+                    val bytes = ByteArray(256)
+                    val read = response.body?.byteStream()?.read(bytes) ?: 0
+                    if (read > 0) String(bytes, 0, read, Charsets.UTF_8).trimStart().lowercase(Locale.ROOT) else ""
+                }.getOrDefault("")
+                val looksLikeHtmlOrJson = bodyPreview.startsWith("<!doctype") ||
+                    bodyPreview.startsWith("<html") ||
+                    bodyPreview.startsWith("{")
+                val isVideo = headerMatch && !looksLikeHtmlOrJson
                 UrlHeaderInfo(resolvedUrl, contentType, isVideo)
             }
         }.getOrElse {

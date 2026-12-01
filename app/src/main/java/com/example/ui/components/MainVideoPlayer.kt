@@ -33,10 +33,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -110,6 +112,9 @@ fun MainVideoPlayer(
     onPositionChanged: (Long) -> Unit = {},
     onMediaResolved: (Long, Int, Int) -> Unit = { _, _, _ -> },
     onPickAnotherVideo: (() -> Unit)? = null,
+    onSwitchToWebMode: (() -> Unit)? = null,
+    onOpenFullscreen: (() -> Unit)? = null,
+    onOpenSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -120,6 +125,7 @@ fun MainVideoPlayer(
     var playbackNotice by remember(videoUri) { mutableStateOf<String?>(null) }
     var hasRetriedDirect by remember(videoUri) { mutableStateOf(false) }
     var hasAttachedEffects by remember(videoUri) { mutableStateOf(false) }
+    var pendingSeekMs by remember(videoUri) { mutableStateOf<Long?>(null) }
     var currentPositionMs by remember(videoUri) { mutableLongStateOf(0L) }
     var bufferedPositionMs by remember(videoUri) { mutableLongStateOf(0L) }
     var durationMs by remember(videoUri) { mutableLongStateOf(0L) }
@@ -154,6 +160,11 @@ fun MainVideoPlayer(
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     playbackNotice = null
+                    pendingSeekMs?.let { targetMs ->
+                        pendingSeekMs = null
+                        exoPlayer.seekTo(targetMs)
+                        currentPositionMs = targetMs
+                    }
                     val d = exoPlayer.duration
                     if (d > 0L) {
                         durationMs = d
@@ -213,6 +224,7 @@ fun MainVideoPlayer(
     LaunchedEffect(videoUri) {
         activeClipEndMs = null
         playbackNotice = null
+        pendingSeekMs = null
         exoPlayer.playWhenReady = autoPlay
         exoPlayer.setMediaItem(MediaItem.fromUri(videoUri))
         exoPlayer.prepare()
@@ -237,7 +249,11 @@ fun MainVideoPlayer(
         if (seekRequest != null) {
             activeClipEndMs = null
             val targetMs = seekRequest.first.coerceAtLeast(0L)
-            exoPlayer.seekTo(targetMs)
+            if (exoPlayer.playbackState == Player.STATE_READY || exoPlayer.playbackState == Player.STATE_ENDED) {
+                exoPlayer.seekTo(targetMs)
+            } else {
+                pendingSeekMs = targetMs
+            }
             currentPositionMs = targetMs
             onPositionChanged(targetMs)
         }
@@ -246,12 +262,17 @@ fun MainVideoPlayer(
     LaunchedEffect(playRangeRequest) {
         if (playRangeRequest != null) {
             val (startMs, endMs, _) = playRangeRequest
+            val safeStart = startMs.coerceAtLeast(0L)
             activeClipEndMs = endMs
             playbackNotice = null
-            exoPlayer.seekTo(startMs.coerceAtLeast(0L))
+            if (exoPlayer.playbackState == Player.STATE_READY || exoPlayer.playbackState == Player.STATE_ENDED) {
+                exoPlayer.seekTo(safeStart)
+            } else {
+                pendingSeekMs = safeStart
+            }
             exoPlayer.play()
-            currentPositionMs = startMs
-            onPositionChanged(startMs)
+            currentPositionMs = safeStart
+            onPositionChanged(safeStart)
         }
     }
 
@@ -348,35 +369,80 @@ fun MainVideoPlayer(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Top-start active filter badge
-                if (videoFilter != VideoFilterPreset.NONE || abs(brightness) >= 0.01f) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(10.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0xB8070914),
-                        border = BorderStroke(1.dp, NeonPurple.copy(alpha = 0.55f))
-                    ) {
-                        val badgeLabel = buildString {
-                            if (videoFilter != VideoFilterPreset.NONE) {
-                                append(videoFilter.label)
-                            } else {
-                                append("Kecerahan")
-                            }
-                            if (abs(brightness) >= 0.01f) {
-                                val pct = (brightness * 200f).toInt()
-                                val sign = if (pct > 0) "+" else ""
-                                append(" • $sign$pct%")
-                            }
+                // Top-start resolution + active filter badges (matching V10 preview HUD)
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val qualityBadge = remember(videoWidth, videoHeight) {
+                        val minDim = minOf(videoWidth, videoHeight)
+                        when {
+                            minDim >= 2160 -> "4K"
+                            minDim >= 1080 -> "1080P"
+                            minDim >= 720 -> "720P"
+                            minDim > 0 -> "HD"
+                            else -> "1080P"
                         }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xC4070914),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+                    ) {
                         Text(
-                            text = badgeLabel,
-                            style = MonoTimecodeStyle,
-                            color = FuturisticCyan,
+                            text = qualityBadge,
+                            style = MonoTimecodeStyle.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
+
+                    if (videoFilter != VideoFilterPreset.NONE || abs(brightness) >= 0.01f) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xB8070914),
+                            border = BorderStroke(1.dp, NeonPurple.copy(alpha = 0.55f))
+                        ) {
+                            val badgeLabel = buildString {
+                                if (videoFilter != VideoFilterPreset.NONE) {
+                                    append(videoFilter.label)
+                                } else {
+                                    append("Kecerahan")
+                                }
+                                if (abs(brightness) >= 0.01f) {
+                                    val pct = (brightness * 200f).toInt()
+                                    val sign = if (pct > 0) "+" else ""
+                                    append(" • $sign$pct%")
+                                }
+                            }
+                            Text(
+                                text = badgeLabel,
+                                style = MonoTimecodeStyle,
+                                color = FuturisticCyan,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Top-end live duration / position HUD pill
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xC4070914),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                ) {
+                    Text(
+                        text = "${formatTimecode(currentPositionMs)} / ${formatTimecode(durationMs)}",
+                        style = MonoTimecodeStyle.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
                 }
 
                 // Center Play/Pause or Loading indicator
@@ -399,6 +465,8 @@ fun MainVideoPlayer(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White
                             )
+                            val isRemoteStream = videoUri.scheme.equals("http", ignoreCase = true) ||
+                                videoUri.scheme.equals("https", ignoreCase = true)
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -425,6 +493,16 @@ fun MainVideoPlayer(
                                     ) {
                                         Text("Pilih Video Lain", color = Color.White)
                                     }
+                                }
+                            }
+                            if (isRemoteStream && onSwitchToWebMode != null) {
+                                TextButton(
+                                    onClick = onSwitchToWebMode,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("main_player_switch_web_button")
+                                ) {
+                                    Text("Buka Mode Web", color = FuturisticCyan)
                                 }
                             }
                         }
@@ -629,6 +707,36 @@ fun MainVideoPlayer(
                                 contentDescription = if (isMuted) "Bunyikan audio" else "Bisukan audio",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+
+                        if (onOpenFullscreen != null) {
+                            IconButton(
+                                onClick = onOpenFullscreen,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("main_video_fullscreen_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Fullscreen,
+                                    contentDescription = "Layar penuh / Editor",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        if (onOpenSettings != null) {
+                            IconButton(
+                                onClick = onOpenSettings,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("main_video_settings_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Settings,
+                                    contentDescription = "Pengaturan warna & filter video",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }

@@ -608,7 +608,9 @@ fun ViralScoreBadge(
             Text(
                 text = "$score/100",
                 style = MonoTimecodeStyle.copy(fontWeight = FontWeight.Bold),
-                color = accent
+                color = accent,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -620,6 +622,7 @@ fun FilmstripTimelineBar(
     totalDurationMs: Long,
     startMs: Long? = null,
     endMs: Long? = null,
+    isLoading: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val safeTotal = totalDurationMs.coerceAtLeast(1L).toFloat()
@@ -633,7 +636,7 @@ fun FilmstripTimelineBar(
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
     ) {
-        if (thumbnails.isEmpty()) {
+        if (thumbnails.isEmpty() && isLoading) {
             val shimmerTransition = rememberInfiniteTransition(label = "filmstripShimmer")
             val shimmerX by shimmerTransition.animateFloat(
                 initialValue = -0.35f,
@@ -661,7 +664,44 @@ fun FilmstripTimelineBar(
                 Text(
                     text = "Menyiapkan filmstrip HD…",
                     style = MaterialTheme.typography.labelMedium,
-                    color = FuturisticCyan.copy(alpha = 0.8f)
+                    color = FuturisticCyan.copy(alpha = 0.8f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else if (thumbnails.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                CosmicSurface,
+                                Color(0xFF141834),
+                                CosmicSurface
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val slotCount = 12
+                    val slotW = size.width / slotCount
+                    for (i in 1 until slotCount) {
+                        val x = i * slotW
+                        drawLine(
+                            color = FuturisticCyan.copy(alpha = if (i % 3 == 0) 0.28f else 0.12f),
+                            start = Offset(x, 6.dp.toPx()),
+                            end = Offset(x, size.height - 6.dp.toPx()),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                    }
+                }
+                Text(
+                    text = "Timeline Siap",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.72f),
+                    maxLines = 1
                 )
             }
         } else {
@@ -754,6 +794,8 @@ fun VideoClipPlayerPreview(
     includeWatermark: Boolean = false,
     autoPlay: Boolean = false,
     showProTransportBar: Boolean = false,
+    onPickLocalVideo: (() -> Unit)? = null,
+    onSwitchToWebMode: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -762,6 +804,7 @@ fun VideoClipPlayerPreview(
     var playbackNotice by remember(videoUri) { mutableStateOf<String?>(null) }
     var hasRetriedDirect by remember(videoUri) { mutableStateOf(false) }
     var hasAttachedEffects by remember(videoUri) { mutableStateOf(false) }
+    var pendingSeekMs by remember(videoUri) { mutableStateOf<Long?>(null) }
     var currentPosMs by remember(videoUri) { mutableLongStateOf(0L) }
     var showOverlayOnPlay by remember { mutableStateOf(false) }
 
@@ -781,6 +824,7 @@ fun VideoClipPlayerPreview(
             runCatching { exoPlayer.setVideoEffects(emptyList()) }
             hasAttachedEffects = false
         }
+        pendingSeekMs = latestStartMs.takeIf { it > 0L }
         val directSource = MediaPlaybackCache.buildDirectMediaSourceFactory(context)
             .createMediaSource(MediaItem.fromUri(videoUri))
         exoPlayer.setMediaSource(directSource)
@@ -794,6 +838,11 @@ fun VideoClipPlayerPreview(
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     playbackNotice = null
+                    val deferred = pendingSeekMs
+                    if (deferred != null) {
+                        pendingSeekMs = null
+                        exoPlayer.seekTo(deferred)
+                    }
                 }
             }
 
@@ -814,6 +863,7 @@ fun VideoClipPlayerPreview(
                         runCatching { exoPlayer.setVideoEffects(emptyList()) }
                         hasAttachedEffects = false
                     }
+                    pendingSeekMs = latestStartMs.takeIf { it > 0L }
                     val directSource = MediaPlaybackCache.buildDirectMediaSourceFactory(context)
                         .createMediaSource(MediaItem.fromUri(videoUri))
                     exoPlayer.setMediaSource(directSource)
@@ -823,7 +873,13 @@ fun VideoClipPlayerPreview(
                 }
                 isBuffering = false
                 isPlaying = false
-                playbackNotice = "Pratinjau video siap dimuat ulang."
+                val isHttp = videoUri.scheme.equals("http", ignoreCase = true) ||
+                    videoUri.scheme.equals("https", ignoreCase = true)
+                playbackNotice = if (isHttp) {
+                    "Stream tautan belum merespons langsung."
+                } else {
+                    "Pratinjau video siap dimuat ulang."
+                }
             }
         }
         exoPlayer.addListener(listener)
@@ -836,21 +892,23 @@ fun VideoClipPlayerPreview(
     // Prepare media ONLY when videoUri changes so trim drags never reset buffer!
     LaunchedEffect(videoUri) {
         playbackNotice = null
+        pendingSeekMs = latestStartMs.takeIf { it > 0L }
         exoPlayer.playWhenReady = autoPlay
         exoPlayer.setMediaItem(MediaItem.fromUri(videoUri))
         exoPlayer.prepare()
-        if (latestStartMs > 0L) {
-            exoPlayer.seekTo(latestStartMs)
-        }
     }
 
     // Smooth debounced seek on trim handle adjustment without re-preparing ExoPlayer
     LaunchedEffect(startMs) {
         delay(90L)
         val safeStart = startMs.coerceAtLeast(0L)
-        if (!exoPlayer.isPlaying || abs(exoPlayer.currentPosition - safeStart) > 400L) {
-            exoPlayer.seekTo(safeStart)
-            currentPosMs = 0L
+        if (exoPlayer.playbackState == Player.STATE_READY || exoPlayer.playbackState == Player.STATE_ENDED) {
+            if (!exoPlayer.isPlaying || abs(exoPlayer.currentPosition - safeStart) > 400L) {
+                exoPlayer.seekTo(safeStart)
+                currentPosMs = 0L
+            }
+        } else {
+            pendingSeekMs = safeStart
         }
     }
 
@@ -1024,26 +1082,79 @@ fun VideoClipPlayerPreview(
 
             // Center Play/Pause or Loading/Retry overlay
             if (playbackNotice != null) {
+                val isHttpSource = videoUri.scheme.equals("http", ignoreCase = true) ||
+                    videoUri.scheme.equals("https", ignoreCase = true)
                 Surface(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(12.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color(0xDC0E1328),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xE00E1328),
                     border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f))
                 ) {
-                    TextButton(
-                        onClick = retryPlayback,
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = null,
-                            tint = FuturisticCyan,
-                            modifier = Modifier.size(16.dp)
+                        Text(
+                            text = playbackNotice ?: "Pratinjau video siap dimuat ulang.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Muat Ulang Video", color = FuturisticCyan)
+                        TextButton(
+                            onClick = retryPlayback,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("clip_preview_retry_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = null,
+                                tint = FuturisticCyan,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Muat Ulang Video",
+                                color = FuturisticCyan,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (onPickLocalVideo != null) {
+                            TextButton(
+                                onClick = onPickLocalVideo,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("clip_preview_pick_local_button")
+                            ) {
+                                Text(
+                                    text = "Pilih Video Lokal",
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (isHttpSource && onSwitchToWebMode != null) {
+                            TextButton(
+                                onClick = onSwitchToWebMode,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("clip_preview_switch_web_button")
+                            ) {
+                                Text(
+                                    text = "Buka Mode Web",
+                                    color = NeonPurple,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             } else {
@@ -1074,18 +1185,26 @@ fun VideoClipPlayerPreview(
                 }
             }
 
-            // First 3-seconds AI Visual Hook Intro Overlay
+            // First 3-seconds AI Visual Hook Intro Overlay (cleared cleanly below top-right ratio/transition stack)
             val showHookNow = showIntroHook &&
                 !overlayHook.isNullOrBlank() &&
                 currentPosMs in 0L..hookDurationMs
 
+            val hookTopPadding = if (
+                transitionStyle != VideoTransitionStyle.NONE || !selectedMusicTitle.isNullOrBlank()
+            ) {
+                84.dp
+            } else {
+                54.dp
+            }
+
             androidx.compose.animation.AnimatedVisibility(
-                visible = showHookNow,
+                visible = showHookNow && playbackNotice == null,
                 enter = fadeIn() + scaleIn(initialScale = 0.92f),
                 exit = fadeOut() + scaleOut(targetScale = 0.96f),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 48.dp, start = 14.dp, end = 14.dp)
+                    .padding(top = hookTopPadding, start = 14.dp, end = 14.dp)
             ) {
                 val (hookBg, hookBorder, hookAccent) = when (hookOverlayStyle) {
                     HookOverlayStyle.NEON_BADGE -> Triple(
@@ -1287,6 +1406,9 @@ fun VideoClipPlayerPreview(
     }
 
     if (showProTransportBar) {
+        val clipDurationLabel = latestEndMs?.let { end ->
+            formatDurationShort((end - latestStartMs).coerceAtLeast(0L))
+        }
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = CosmicSurface,
@@ -1295,34 +1417,51 @@ fun VideoClipPlayerPreview(
                 .fillMaxWidth()
                 .testTag("pro_transport_bar")
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (isPlaying) FuturisticCyan else NeonPurple)
-                    )
-                    Text(
-                        text = formatSmpteTimecode(currentPosMs),
-                        style = MonoTimecodeStyle.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                        modifier = Modifier.testTag("pro_transport_timecode")
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (isPlaying) FuturisticCyan else NeonPurple)
+                        )
+                        Text(
+                            text = formatSmpteTimecode(currentPosMs),
+                            style = MonoTimecodeStyle.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.testTag("pro_transport_timecode")
+                        )
+                    }
+                    if (clipDurationLabel != null) {
+                        Text(
+                            text = "Klip $clipDurationLabel",
+                            style = MonoTimecodeStyle,
+                            color = FuturisticCyan.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
 
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     IconButton(
                         onClick = {
@@ -2093,6 +2232,7 @@ fun ProTimelineDock(
     activeSegment: ClipSegment,
     totalDurationMs: Long,
     thumbnails: List<Bitmap>,
+    isLoadingThumbnails: Boolean = false,
     onSelectClip: (Long) -> Unit,
     onAddClip: () -> Unit,
     onDuplicateClip: () -> Unit,
@@ -2244,7 +2384,8 @@ fun ProTimelineDock(
                     thumbnails = thumbnails,
                     totalDurationMs = safeTotal,
                     startMs = activeSegment.startMs,
-                    endMs = activeSegment.endMs
+                    endMs = activeSegment.endMs,
+                    isLoading = isLoadingThumbnails
                 )
                 Canvas(
                     modifier = Modifier

@@ -23,10 +23,13 @@ val FuturisticCyanContainer = Color(0xFF09314B)
 val OnFuturisticCyanContainer = Color(0xFFBDF4FF)
 
 val StudioAmber = Color(0xFFFFB703)
+val StudioGold = Color(0xFFFFC83D)
+val StudioGoldContainer = Color(0xFF3A2906)
 val StudioAmberContainer = Color(0xFF3E2C00)
 val OnStudioAmberContainer = Color(0xFFFFE08C)
 
 val StudioEmerald = Color(0xFF22E58A)
+val StudioEmeraldDeep = Color(0xFF10B981)
 val StudioEmeraldContainer = Color(0xFF0B3B28)
 
 // Compatibility aliases for existing components
@@ -66,6 +69,10 @@ val BrandNeonGradient = Brush.horizontalGradient(
 
 val ActionButtonGradient = Brush.horizontalGradient(
     colors = listOf(NeonPurple, FuturisticBlue)
+)
+
+val EmeraldExportGradient = Brush.horizontalGradient(
+    colors = listOf(Color(0xFF16C76F), StudioEmerald)
 )
 
 val BannerHighlightGradient = Brush.horizontalGradient(

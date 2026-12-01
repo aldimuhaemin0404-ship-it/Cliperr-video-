@@ -5,11 +5,20 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
+import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -17,6 +26,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.util.Log
 import android.util.LruCache
 import androidx.annotation.OptIn
@@ -51,14 +63,21 @@ import com.example.domain.model.ClipSegment
 import com.example.domain.model.ExportContainerFormat
 import com.example.domain.model.ExportQuality
 import com.example.domain.model.ExportedClip
+import com.example.domain.model.HookOverlayStyle
+import com.example.domain.model.SubtitlePosition
+import com.example.domain.model.VideoFilterPreset
 import com.example.domain.model.VideoMetadata
+import com.example.domain.model.VideoTransitionStyle
 import com.google.common.collect.ImmutableList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import kotlin.coroutines.coroutineContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -81,6 +100,12 @@ data class LocalSceneDetectionResult(
     val highlights: List<LocalSceneHighlight>,
     val usedCenterFallback: Boolean
 )
+
+enum class RemoteStreamProbeStatus {
+    PLAYABLE,
+    UNPLAYABLE_REJECTED,
+    NETWORK_UNAVAILABLE
+}
 
 class VideoMediaProcessor(private val context: Context) {
 
@@ -162,6 +187,54 @@ class VideoMediaProcessor(private val context: Context) {
             }
         }
         return false
+    }
+
+    suspend fun probeRemoteStreamStatus(uriString: String): RemoteStreamProbeStatus = withContext(Dispatchers.IO) {
+        val safeUrl = UrlSecurityValidator.normalizeAndValidateExternalHttpUrl(uriString)
+            ?: return@withContext RemoteStreamProbeStatus.UNPLAYABLE_REJECTED
+        runCatching {
+            val request = Request.Builder()
+                .url(safeUrl)
+                .get()
+                .header("Range", "bytes=0-1023")
+                .header("Accept", "*/*")
+                .header("Accept-Encoding", "identity")
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                )
+                .build()
+            sourceDownloadClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@use RemoteStreamProbeStatus.UNPLAYABLE_REJECTED
+                }
+                val contentType = response.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
+                if (contentType.contains("text/html") ||
+                    contentType.contains("application/xhtml") ||
+                    contentType.contains("application/json") ||
+                    contentType.contains("text/plain")
+                ) {
+                    return@use RemoteStreamProbeStatus.UNPLAYABLE_REJECTED
+                }
+                val previewBytes = ByteArray(256)
+                val read = response.body?.byteStream()?.read(previewBytes) ?: 0
+                val previewText = if (read > 0) {
+                    String(previewBytes, 0, read, Charsets.UTF_8).trimStart().lowercase(Locale.ROOT)
+                } else {
+                    ""
+                }
+                if (previewText.startsWith("<!doctype") ||
+                    previewText.startsWith("<html") ||
+                    previewText.startsWith("{")
+                ) {
+                    RemoteStreamProbeStatus.UNPLAYABLE_REJECTED
+                } else {
+                    RemoteStreamProbeStatus.PLAYABLE
+                }
+            }
+        }.getOrElse {
+            RemoteStreamProbeStatus.NETWORK_UNAVAILABLE
+        }
     }
 
     suspend fun resolveDurableLocalUri(uri: Uri): Uri = withContext(Dispatchers.IO) {
@@ -818,11 +891,9 @@ class VideoMediaProcessor(private val context: Context) {
         onTransformerCreated: (Transformer) -> Unit
     ) {
         val container = segment.containerFormat
-        val primaryVideoMime = if (container == ExportContainerFormat.WEBM_EXPERIMENTAL) {
-            MimeTypes.VIDEO_VP8
-        } else {
-            null
-        }
+        val isWebm = container == ExportContainerFormat.WEBM_EXPERIMENTAL
+        val primaryVideoMime = if (isWebm) MimeTypes.VIDEO_VP9 else null
+        val primaryAudioMime = if (isWebm) MimeTypes.AUDIO_OPUS else null
         val fullItem = buildClipEditedMediaItem(
             targetUri = targetUri,
             segment = segment,
@@ -833,7 +904,7 @@ class VideoMediaProcessor(private val context: Context) {
 
         var lastException: Throwable? = null
 
-        // Tier 1: Full effects + music mix
+        // Tier 1: Full effects + music mix (VP9 + Opus when WebM)
         if (resolvedMusicUri != null) {
             val musicComposition = buildMusicMixComposition(
                 videoItem = fullItem,
@@ -845,6 +916,7 @@ class VideoMediaProcessor(private val context: Context) {
                     outputFile = outputFile,
                     containerFormat = container,
                     videoMimeOverride = primaryVideoMime,
+                    audioMimeOverride = primaryAudioMime,
                     onProgress = onProgress,
                     onTransformerCreated = onTransformerCreated
                 ) { transformer ->
@@ -858,12 +930,13 @@ class VideoMediaProcessor(private val context: Context) {
             }
         }
 
-        // Tier 2: Full effects without background music mix
+        // Tier 2: Full effects without background music mix (VP9 primary for WebM)
         try {
             runTransformer(
                 outputFile = outputFile,
                 containerFormat = container,
                 videoMimeOverride = primaryVideoMime,
+                audioMimeOverride = if (isWebm) MimeTypes.AUDIO_VORBIS else null,
                 onProgress = onProgress,
                 onTransformerCreated = onTransformerCreated
             ) { transformer ->
@@ -876,7 +949,25 @@ class VideoMediaProcessor(private val context: Context) {
             if (outputFile.exists()) outputFile.delete()
         }
 
-        // Tier 3: Safe 720p + overlay without heavy GL filters/transitions
+        // Tier 3 (WebM VP9 Primary Surface Engine): Native MediaRecorder (WEBM + VideoEncoder.VP9 + Canvas overlays)
+        if (isWebm) {
+            try {
+                renderSingleClipWithMediaRecorderVp9(
+                    targetUri = targetUri,
+                    segment = segment,
+                    outputFile = outputFile,
+                    onProgress = onProgress
+                )
+                return
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                lastException = t
+                Log.w("VideoMediaProcessor", "MediaRecorder VP9 surface tier fell back", t)
+                if (outputFile.exists()) outputFile.delete()
+            }
+        }
+
+        // Tier 4: Safe 720p + overlay without heavy GL filters/transitions
         val safeOverlayItem = buildClipEditedMediaItem(
             targetUri = targetUri,
             segment = segment,
@@ -892,11 +983,8 @@ class VideoMediaProcessor(private val context: Context) {
             runTransformer(
                 outputFile = outputFile,
                 containerFormat = container,
-                videoMimeOverride = if (container == ExportContainerFormat.WEBM_EXPERIMENTAL) {
-                    MimeTypes.VIDEO_VP9
-                } else {
-                    null
-                },
+                videoMimeOverride = if (isWebm) MimeTypes.VIDEO_VP9 else null,
+                audioMimeOverride = if (isWebm) MimeTypes.AUDIO_OPUS else null,
                 onProgress = onProgress,
                 onTransformerCreated = onTransformerCreated
             ) { transformer ->
@@ -909,10 +997,10 @@ class VideoMediaProcessor(private val context: Context) {
             if (outputFile.exists()) outputFile.delete()
         }
 
-        // Tier 4: Bare minimum trim + crop without overlays or GL shaders (and video-only fallback for WebM if audio encoder rejects Vorbis/Opus)
+        // Tier 5: Bare minimum trim + crop without overlays or GL shaders (and VP8 / video-only fallback for WebM)
         val basicItem = buildClipEditedMediaItem(
             targetUri = targetUri,
-            segment = if (container == ExportContainerFormat.WEBM_EXPERIMENTAL) {
+            segment = if (isWebm) {
                 segment.copy(includeAudio = false)
             } else {
                 segment
@@ -925,7 +1013,8 @@ class VideoMediaProcessor(private val context: Context) {
             runTransformer(
                 outputFile = outputFile,
                 containerFormat = container,
-                videoMimeOverride = primaryVideoMime,
+                videoMimeOverride = if (isWebm) MimeTypes.VIDEO_VP8 else null,
+                audioMimeOverride = if (isWebm) MimeTypes.AUDIO_VORBIS else null,
                 onProgress = onProgress,
                 onTransformerCreated = onTransformerCreated
             ) { transformer ->
@@ -1050,7 +1139,9 @@ class VideoMediaProcessor(private val context: Context) {
         require(segments.isNotEmpty()) { "Minimal 1 klip diperlukan untuk menggabungkan transisi." }
         val lead = segments.first()
         val container = lead.containerFormat
-        val webmMime = if (container == ExportContainerFormat.WEBM_EXPERIMENTAL) MimeTypes.VIDEO_VP8 else null
+        val isWebm = container == ExportContainerFormat.WEBM_EXPERIMENTAL
+        val webmMime = if (isWebm) MimeTypes.VIDEO_VP9 else null
+        val webmAudioMime = if (isWebm) MimeTypes.AUDIO_OPUS else null
         val totalDurationMs = segments.sumOf { it.durationMs }.coerceAtLeast(1_000L)
 
         val resolvedMusicUri = if (!lead.selectedMusicUrl.isNullOrBlank()) {
@@ -1104,7 +1195,7 @@ class VideoMediaProcessor(private val context: Context) {
                         .build()
                     val compositionWithMusic = Composition.Builder(listOf(videoSequence, musicSeq)).build()
                     try {
-                        runTransformer(outputFile, container, webmMime, onProgress, onTransformerCreated) { transformer ->
+                        runTransformer(outputFile, container, webmMime, webmAudioMime, onProgress, onTransformerCreated) { transformer ->
                             transformer.start(compositionWithMusic, outputFile.absolutePath)
                         }
                         return
@@ -1116,7 +1207,14 @@ class VideoMediaProcessor(private val context: Context) {
 
                 val videoOnlyComp = Composition.Builder(listOf(videoSequence)).build()
                 try {
-                    runTransformer(outputFile, container, webmMime, onProgress, onTransformerCreated) { transformer ->
+                    runTransformer(
+                        outputFile,
+                        container,
+                        webmMime,
+                        if (isWebm) MimeTypes.AUDIO_VORBIS else null,
+                        onProgress,
+                        onTransformerCreated
+                    ) { transformer ->
                         transformer.start(videoOnlyComp, outputFile.absolutePath)
                     }
                     return
@@ -1125,10 +1223,25 @@ class VideoMediaProcessor(private val context: Context) {
                     if (outputFile.exists()) outputFile.delete()
                 }
 
+                if (isWebm) {
+                    try {
+                        renderCombinedClipsWithMediaRecorderVp9(
+                            targetUri = targetUri,
+                            segments = segments,
+                            outputFile = outputFile,
+                            onProgress = onProgress
+                        )
+                        return
+                    } catch (recorderEx: Throwable) {
+                        if (recorderEx is CancellationException) throw recorderEx
+                        if (outputFile.exists()) outputFile.delete()
+                    }
+                }
+
                 val safeItems = segments.map { seg ->
                     buildClipEditedMediaItem(
                         targetUri = targetUri,
-                        segment = if (container == ExportContainerFormat.WEBM_EXPERIMENTAL) {
+                        segment = if (isWebm) {
                             seg.copy(includeAudio = false)
                         } else {
                             seg
@@ -1141,7 +1254,14 @@ class VideoMediaProcessor(private val context: Context) {
                 val fallbackComp = Composition.Builder(
                     listOf(EditedMediaItemSequence.Builder(safeItems).build())
                 ).build()
-                runTransformer(outputFile, container, webmMime, onProgress, onTransformerCreated) { transformer ->
+                runTransformer(
+                    outputFile,
+                    container,
+                    if (isWebm) MimeTypes.VIDEO_VP8 else null,
+                    if (isWebm) MimeTypes.AUDIO_VORBIS else null,
+                    onProgress,
+                    onTransformerCreated
+                ) { transformer ->
                     transformer.start(fallbackComp, outputFile.absolutePath)
                 }
             }
@@ -1230,6 +1350,7 @@ class VideoMediaProcessor(private val context: Context) {
         outputFile: File,
         containerFormat: ExportContainerFormat = ExportContainerFormat.MP4,
         videoMimeOverride: String? = null,
+        audioMimeOverride: String? = null,
         onProgress: (Int) -> Unit,
         onTransformerCreated: (Transformer) -> Unit,
         startBlock: (Transformer) -> Unit
@@ -1270,8 +1391,8 @@ class VideoMediaProcessor(private val context: Context) {
 
             if (containerFormat == ExportContainerFormat.WEBM_EXPERIMENTAL) {
                 builder.setMuxerFactory(WebmFrameworkMuxerFactory())
-                builder.setVideoMimeType(videoMimeOverride ?: MimeTypes.VIDEO_VP8)
-                builder.setAudioMimeType(MimeTypes.AUDIO_VORBIS)
+                builder.setVideoMimeType(videoMimeOverride ?: MimeTypes.VIDEO_VP9)
+                builder.setAudioMimeType(audioMimeOverride ?: MimeTypes.AUDIO_OPUS)
             } else if (!videoMimeOverride.isNullOrBlank()) {
                 builder.setVideoMimeType(videoMimeOverride)
             }
@@ -1304,6 +1425,512 @@ class VideoMediaProcessor(private val context: Context) {
         }
     }
 
+    /**
+     * Primary MediaRecorder Surface Canvas render engine for WebM (VP9 codec).
+     * Encodes video frames cropped to the selected aspect ratio with color filters,
+     * brightness, transitions, 3-second hook intro card, timed subtitles, and watermark.
+     */
+    private suspend fun renderSingleClipWithMediaRecorderVp9(
+        targetUri: Uri,
+        segment: ClipSegment,
+        outputFile: File,
+        onProgress: (Int) -> Unit
+    ) = renderCombinedClipsWithMediaRecorderVp9(
+        targetUri = targetUri,
+        segments = listOf(segment),
+        outputFile = outputFile,
+        onProgress = onProgress
+    )
+
+    private suspend fun renderCombinedClipsWithMediaRecorderVp9(
+        targetUri: Uri,
+        segments: List<ClipSegment>,
+        outputFile: File,
+        onProgress: (Int) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        require(segments.isNotEmpty()) { "Minimal 1 klip diperlukan untuk render WebM VP9." }
+        val lead = segments.first()
+        val qualityTiers = listOfNotNull(
+            lead.exportQuality,
+            ExportQuality.HD_720P.takeIf { it != lead.exportQuality },
+            ExportQuality.SD_480P.takeIf { it != lead.exportQuality }
+        )
+
+        var lastRenderError: Throwable? = null
+        for (quality in qualityTiers) {
+            coroutineContext.ensureActive()
+            if (outputFile.exists()) outputFile.delete()
+            try {
+                executeMediaRecorderVp9Pass(
+                    targetUri = targetUri,
+                    segments = segments,
+                    quality = quality,
+                    outputFile = outputFile,
+                    onProgress = onProgress
+                )
+                return@withContext
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                lastRenderError = t
+                if (outputFile.exists()) outputFile.delete()
+            }
+        }
+        throw lastRenderError ?: IllegalStateException("Render WebM VP9 belum dapat diselesaikan pada perangkat ini.")
+    }
+
+    private suspend fun executeMediaRecorderVp9Pass(
+        targetUri: Uri,
+        segments: List<ClipSegment>,
+        quality: ExportQuality,
+        outputFile: File,
+        onProgress: (Int) -> Unit
+    ) {
+        val lead = segments.first()
+        val (targetW, targetH) = resolveTargetDimensions(lead.aspectRatio, quality)
+        val totalDurationMs = segments.sumOf { it.durationMs.coerceAtLeast(500L) }.coerceAtLeast(1_000L)
+        val fps = if (totalDurationMs <= 25_000L) 20 else 15
+        val frameIntervalMs = (1000L / fps).coerceAtLeast(40L)
+        val bitrate = when (quality) {
+            ExportQuality.HD_1080P -> 4_500_000
+            ExportQuality.HD_720P -> 2_600_000
+            ExportQuality.SD_480P -> 1_400_000
+        }
+
+        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(context)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
+        }
+        val retriever = MediaMetadataRetriever()
+        var started = false
+
+        try {
+            recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.WEBM)
+            val videoEncoder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                MediaRecorder.VideoEncoder.VP9
+            } else {
+                MediaRecorder.VideoEncoder.VP8
+            }
+            recorder.setVideoEncoder(videoEncoder)
+            recorder.setVideoSize(targetW, targetH)
+            recorder.setVideoFrameRate(fps)
+            recorder.setVideoEncodingBitRate(bitrate)
+            recorder.setOutputFile(outputFile.absolutePath)
+            recorder.prepare()
+
+            val recordSurface = recorder.surface
+            setRetrieverSource(retriever, targetUri)
+
+            recorder.start()
+            started = true
+            onProgress(5)
+
+            var globalElapsedMs = 0L
+            for (segment in segments) {
+                val segStartMs = segment.startMs.coerceAtLeast(0L)
+                val segDurationMs = segment.durationMs.coerceAtLeast(500L)
+                val segEndMs = segStartMs + segDurationMs
+                val videoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    colorFilter = buildCanvasColorFilter(segment.videoFilter, segment.brightness)
+                }
+
+                var relativeMs = 0L
+                while (relativeMs < segDurationMs) {
+                    coroutineContext.ensureActive()
+                    val sampleTimeUs = (segStartMs + relativeMs).coerceAtMost(segEndMs) * 1000L
+                    val frameBitmap = retriever.getFrameAtTime(
+                        sampleTimeUs,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                    )
+
+                    val canvas: Canvas = try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            recordSurface.lockHardwareCanvas()
+                        } else {
+                            recordSurface.lockCanvas(null)
+                        }
+                    } catch (_: Throwable) {
+                        recordSurface.lockCanvas(null)
+                    }
+
+                    try {
+                        drawSegmentFrameOnCanvas(
+                            canvas = canvas,
+                            width = targetW,
+                            height = targetH,
+                            frameBitmap = frameBitmap,
+                            videoPaint = videoPaint,
+                            segment = segment,
+                            relativeMs = relativeMs,
+                            segmentDurationMs = segDurationMs
+                        )
+                    } finally {
+                        recordSurface.unlockCanvasAndPost(canvas)
+                        frameBitmap?.recycle()
+                    }
+
+                    val overallPct = (5 + ((globalElapsedMs + relativeMs).toFloat() / totalDurationMs.toFloat()) * 90f)
+                        .toInt()
+                        .coerceIn(5, 96)
+                    onProgress(overallPct)
+
+                    relativeMs += frameIntervalMs
+                    delay(frameIntervalMs)
+                }
+                globalElapsedMs += segDurationMs
+            }
+
+            if (started) {
+                recorder.stop()
+                started = false
+            }
+            onProgress(100)
+
+            if (!outputFile.exists() || outputFile.length() < 1024L) {
+                throw IllegalStateException("File WebM VP9 belum selesai ditulis.")
+            }
+        } finally {
+            if (started) {
+                runCatching { recorder.stop() }
+            }
+            runCatching { recorder.reset() }
+            runCatching { recorder.release() }
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun resolveTargetDimensions(
+        aspectRatio: AspectRatioPreset,
+        quality: ExportQuality
+    ): Pair<Int, Int> {
+        val shortSide = quality.shortSidePx
+        return when (aspectRatio) {
+            AspectRatioPreset.VERTICAL_9_16 -> shortSide to ((shortSide * 16f / 9f).toInt() and 0xFFFE)
+            AspectRatioPreset.PORTRAIT_4_5 -> shortSide to ((shortSide * 5f / 4f).toInt() and 0xFFFE)
+            AspectRatioPreset.SQUARE_1_1 -> shortSide to shortSide
+            AspectRatioPreset.LANDSCAPE_16_9 -> ((shortSide * 16f / 9f).toInt() and 0xFFFE) to shortSide
+        }
+    }
+
+    private fun buildCanvasColorFilter(
+        preset: VideoFilterPreset,
+        brightness: Float
+    ): ColorMatrixColorFilter? {
+        val safeBrightness = brightness.coerceIn(-0.5f, 0.5f)
+        if (preset == VideoFilterPreset.NONE && abs(safeBrightness) < 0.01f) {
+            return null
+        }
+        val matrix = ColorMatrix()
+        when (preset) {
+            VideoFilterPreset.NONE -> Unit
+            VideoFilterPreset.GRAYSCALE -> matrix.setSaturation(0f)
+            VideoFilterPreset.SEPIA -> {
+                matrix.set(
+                    floatArrayOf(
+                        0.393f, 0.769f, 0.189f, 0f, 0f,
+                        0.349f, 0.686f, 0.168f, 0f, 0f,
+                        0.272f, 0.534f, 0.131f, 0f, 0f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            }
+            VideoFilterPreset.VIVID -> {
+                matrix.setSaturation(1.38f)
+                val c = 1.15f
+                val t = (1f - c) * 128f
+                val contrastMatrix = ColorMatrix(
+                    floatArrayOf(
+                        c, 0f, 0f, 0f, t,
+                        0f, c, 0f, 0f, t,
+                        0f, 0f, c, 0f, t,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+                matrix.postConcat(contrastMatrix)
+            }
+            VideoFilterPreset.WARM -> matrix.setScale(1.16f, 1.03f, 0.84f, 1f)
+            VideoFilterPreset.COOL -> matrix.setScale(0.84f, 1.02f, 1.18f, 1f)
+        }
+        if (abs(safeBrightness) >= 0.01f) {
+            val delta = safeBrightness * 255f
+            val brightnessMatrix = ColorMatrix(
+                floatArrayOf(
+                    1f, 0f, 0f, 0f, delta,
+                    0f, 1f, 0f, 0f, delta,
+                    0f, 0f, 1f, 0f, delta,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            matrix.postConcat(brightnessMatrix)
+        }
+        return ColorMatrixColorFilter(matrix)
+    }
+
+    private fun drawSegmentFrameOnCanvas(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        frameBitmap: Bitmap?,
+        videoPaint: Paint,
+        segment: ClipSegment,
+        relativeMs: Long,
+        segmentDurationMs: Long
+    ) {
+        canvas.drawColor(Color.BLACK)
+
+        if (frameBitmap != null && frameBitmap.width > 0 && frameBitmap.height > 0) {
+            val srcW = frameBitmap.width.toFloat()
+            val srcH = frameBitmap.height.toFloat()
+            val targetRatio = width.toFloat() / height.toFloat()
+            val srcRatio = srcW / srcH
+
+            val srcRect = if (srcRatio > targetRatio) {
+                val cropW = (srcH * targetRatio).toInt().coerceAtLeast(1)
+                val left = ((frameBitmap.width - cropW) / 2).coerceAtLeast(0)
+                Rect(left, 0, left + cropW, frameBitmap.height)
+            } else {
+                val cropH = (srcW / targetRatio).toInt().coerceAtLeast(1)
+                val top = ((frameBitmap.height - cropH) / 2).coerceAtLeast(0)
+                Rect(0, top, frameBitmap.width, top + cropH)
+            }
+
+            val slideOffsetX = if (segment.transitionStyle == VideoTransitionStyle.SLIDE &&
+                relativeMs < segment.transitionDurationMs
+            ) {
+                val frac = 1f - (relativeMs.toFloat() / segment.transitionDurationMs.coerceAtLeast(1L).toFloat())
+                width * frac
+            } else {
+                0f
+            }
+
+            val dstRect = RectF(slideOffsetX, 0f, width + slideOffsetX, height.toFloat())
+            canvas.drawBitmap(frameBitmap, srcRect, dstRect, videoPaint)
+        }
+
+        // Transition Fade / Dissolve
+        val transMs = segment.transitionDurationMs.coerceAtLeast(250L)
+        if (segment.transitionStyle == VideoTransitionStyle.FADE ||
+            segment.transitionStyle == VideoTransitionStyle.DISSOLVE
+        ) {
+            val fadeAlpha = when {
+                relativeMs < transMs -> 1f - (relativeMs.toFloat() / transMs.toFloat())
+                segmentDurationMs - relativeMs < transMs ->
+                    1f - ((segmentDurationMs - relativeMs).coerceAtLeast(0L).toFloat() / transMs.toFloat())
+                else -> 0f
+            }.coerceIn(0f, 1f)
+            if (fadeAlpha > 0.02f) {
+                val maxDark = if (segment.transitionStyle == VideoTransitionStyle.DISSOLVE) 180 else 255
+                canvas.drawColor(Color.argb((fadeAlpha * maxDark).toInt(), 0, 0, 0))
+            }
+        }
+
+        val minDim = min(width, height).toFloat()
+
+        // Intro Hook 0-3s
+        if (segment.showIntroHook && segment.hookLine.isNotBlank() && relativeMs <= segment.hookDurationMs) {
+            drawCanvasHookCard(canvas, width, height, minDim, segment)
+        }
+
+        // Timed Subtitles
+        if (segment.showSubtitles) {
+            val cueText = if (segment.subtitleCues.isNotEmpty()) {
+                segment.subtitleCues.firstOrNull { relativeMs in it.startMs..it.endMs }?.text
+                    ?: segment.subtitleCues.lastOrNull { it.startMs <= relativeMs }?.text
+                    ?: segment.subtitleCues.firstOrNull()?.text
+            } else if (!segment.showIntroHook && segment.hookLine.isNotBlank()) {
+                segment.hookLine
+            } else {
+                null
+            }
+            if (!cueText.isNullOrBlank()) {
+                drawCanvasSubtitlePill(canvas, width, height, minDim, segment, cueText.trim())
+            }
+        }
+
+        // Watermark badge
+        if (segment.includeWatermark) {
+            drawCanvasWatermark(canvas, width, height, minDim)
+        }
+    }
+
+    private fun drawCanvasHookCard(
+        canvas: Canvas,
+        frameWidth: Int,
+        frameHeight: Int,
+        minDim: Float,
+        segment: ClipSegment
+    ) {
+        val textSizePx = (minDim * 0.046f).coerceIn(22f, 56f)
+        val badgeTextSize = (textSizePx * 0.56f).coerceIn(13f, 28f)
+        val hPad = (textSizePx * 0.78f).toInt().coerceAtLeast(16)
+        val vPad = (textSizePx * 0.50f).toInt().coerceAtLeast(10)
+        val maxContentW = ((frameWidth * 0.84f).toInt() - hPad * 2).coerceAtLeast(140)
+
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = textSizePx
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            setShadowLayer(4f, 0f, 2f, Color.argb(180, 0, 0, 0))
+        }
+        val badgeText = "HOOK 0-${(segment.hookDurationMs / 1000L).coerceAtLeast(1L)}S"
+        val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = when (segment.hookOverlayStyle) {
+                HookOverlayStyle.NEON_BADGE -> Color.rgb(0, 229, 255)
+                HookOverlayStyle.CYBER_BANNER -> Color.rgb(255, 214, 102)
+                HookOverlayStyle.MINIMAL_BOLD -> Color.rgb(244, 114, 182)
+            }
+            textSize = badgeTextSize
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+
+        val layout = createVp9StaticLayout(segment.hookLine.trim(), textPaint, maxContentW)
+        var maxW = badgePaint.measureText(badgeText)
+        for (i in 0 until layout.lineCount) {
+            maxW = max(maxW, layout.getLineWidth(i))
+        }
+        val badgeH = (badgeTextSize * 1.35f).toInt()
+        val boxW = (maxW.toInt() + hPad * 2).coerceIn(150, (frameWidth * 0.9f).toInt())
+        val boxH = (layout.height + badgeH + vPad * 2 + 8).coerceAtMost((frameHeight * 0.36f).toInt())
+        val left = (frameWidth - boxW) / 2f
+        val top = frameHeight * 0.14f
+        val rect = RectF(left, top, left + boxW, top + boxH)
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(228, 20, 14, 48)
+        }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            color = Color.argb(230, 0, 229, 255)
+        }
+        canvas.drawRoundRect(rect, 20f, 20f, bgPaint)
+        canvas.drawRoundRect(rect, 20f, 20f, borderPaint)
+
+        val badgeW = badgePaint.measureText(badgeText)
+        canvas.drawText(badgeText, left + (boxW - badgeW) / 2f, top + vPad + badgeTextSize, badgePaint)
+
+        canvas.save()
+        canvas.translate(left + (boxW - layout.width) / 2f, top + vPad + badgeH + 6f)
+        layout.draw(canvas)
+        canvas.restore()
+    }
+
+    private fun drawCanvasSubtitlePill(
+        canvas: Canvas,
+        frameWidth: Int,
+        frameHeight: Int,
+        minDim: Float,
+        segment: ClipSegment,
+        text: String
+    ) {
+        val textSizePx = (minDim * 0.044f).coerceIn(20f, 52f)
+        val hPad = (textSizePx * 0.72f).toInt().coerceAtLeast(14)
+        val vPad = (textSizePx * 0.44f).toInt().coerceAtLeast(10)
+        val maxContentW = ((frameWidth * 0.86f).toInt() - hPad * 2).coerceAtLeast(140)
+
+        val resolvedTextColor = runCatching { Color.parseColor(segment.subtitleTextColorHex) }
+            .getOrDefault(Color.WHITE)
+        val baseBgColor = runCatching { Color.parseColor(segment.subtitleBgColorHex) }
+            .getOrDefault(Color.rgb(11, 14, 20))
+        val bgAlphaInt = (segment.subtitleBgAlpha.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
+
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = resolvedTextColor
+            textSize = textSizePx
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            setShadowLayer(4f, 0f, 2f, Color.argb(210, 0, 0, 0))
+        }
+        val layout = createVp9StaticLayout(text, textPaint, maxContentW)
+        var maxLineW = 0f
+        for (i in 0 until layout.lineCount) {
+            maxLineW = max(maxLineW, layout.getLineWidth(i))
+        }
+        val pillW = (maxLineW.toInt() + hPad * 2).coerceIn(110, (frameWidth * 0.9f).toInt())
+        val pillH = (layout.height + vPad * 2).coerceAtMost((frameHeight * 0.34f).toInt())
+        val left = (frameWidth - pillW) / 2f
+        val top = when (segment.subtitlePosition) {
+            SubtitlePosition.TOP -> frameHeight * 0.08f
+            SubtitlePosition.MIDDLE -> (frameHeight - pillH) / 2f
+            SubtitlePosition.BOTTOM -> frameHeight * 0.86f - pillH
+        }.coerceIn(16f, (frameHeight - pillH - 16).toFloat().coerceAtLeast(16f))
+
+        val rect = RectF(left, top, left + pillW, top + pillH)
+        if (bgAlphaInt >= 10) {
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = Color.argb(
+                    bgAlphaInt,
+                    Color.red(baseBgColor),
+                    Color.green(baseBgColor),
+                    Color.blue(baseBgColor)
+                )
+            }
+            canvas.drawRoundRect(rect, 18f, 18f, bgPaint)
+        }
+
+        canvas.save()
+        canvas.translate(left + (pillW - layout.width) / 2f, top + (pillH - layout.height) / 2f)
+        layout.draw(canvas)
+        canvas.restore()
+    }
+
+    private fun drawCanvasWatermark(
+        canvas: Canvas,
+        frameWidth: Int,
+        frameHeight: Int,
+        minDim: Float
+    ) {
+        val label = "Aldi AI Clipper"
+        val textSizePx = (minDim * 0.028f).coerceIn(14f, 30f)
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = textSizePx
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val textW = textPaint.measureText(label)
+        val fm = textPaint.fontMetrics
+        val hPad = 16
+        val vPad = 8
+        val pillW = textW + hPad * 2
+        val pillH = (fm.descent - fm.ascent) + vPad * 2
+        val left = frameWidth - pillW - 20f
+        val top = frameHeight - pillH - 20f
+        val rect = RectF(left, top, left + pillW, top + pillH)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(190, 11, 14, 20)
+        }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            color = Color.argb(200, 6, 182, 212)
+        }
+        canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, bgPaint)
+        canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, borderPaint)
+        canvas.drawText(label, left + hPad, top + (pillH - (fm.descent + fm.ascent)) / 2f, textPaint)
+    }
+
+    private fun createVp9StaticLayout(
+        text: String,
+        textPaint: TextPaint,
+        maxContentWidth: Int
+    ): StaticLayout {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            StaticLayout.Builder
+                .obtain(text, 0, text.length, textPaint, maxContentWidth)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setLineSpacing(0f, 1.15f)
+                .setIncludePad(false)
+                .build()
+        } else {
+            @Suppress("DEPRECATION")
+            StaticLayout(text, textPaint, maxContentWidth, Layout.Alignment.ALIGN_CENTER, 1.15f, 0f, false)
+        }
+    }
+
     @OptIn(UnstableApi::class)
     private class WebmFrameworkMuxerFactory : Muxer.Factory {
         override fun create(path: String): Muxer {
@@ -1311,14 +1938,14 @@ class VideoMediaProcessor(private val context: Context) {
                 val nativeMuxer = MediaMuxer(path, MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM)
                 WebmFrameworkMuxer(nativeMuxer)
             } catch (t: Throwable) {
-                throw MuxerException("Gagal membuka muxer WebM eksperimental di $path", t)
+                throw MuxerException("Belum dapat membuka muxer WebM VP9 di $path", t)
             }
         }
 
         override fun getSupportedSampleMimeTypes(trackType: Int): ImmutableList<String> {
             return when (trackType) {
-                C.TRACK_TYPE_VIDEO -> ImmutableList.of(MimeTypes.VIDEO_VP8, MimeTypes.VIDEO_VP9)
-                C.TRACK_TYPE_AUDIO -> ImmutableList.of(MimeTypes.AUDIO_VORBIS, MimeTypes.AUDIO_OPUS)
+                C.TRACK_TYPE_VIDEO -> ImmutableList.of(MimeTypes.VIDEO_VP9, MimeTypes.VIDEO_VP8)
+                C.TRACK_TYPE_AUDIO -> ImmutableList.of(MimeTypes.AUDIO_OPUS, MimeTypes.AUDIO_VORBIS)
                 else -> ImmutableList.of()
             }
         }

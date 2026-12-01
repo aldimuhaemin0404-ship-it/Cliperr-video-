@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,28 +35,20 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.AddLink
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Autorenew
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MovieCreation
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PlayCircleFilled
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.QueuePlayNext
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -63,8 +56,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -86,46 +77,50 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.network.PopularVideosCatalog
 import com.example.data.network.SocialLinkResolver
+import com.example.domain.model.AspectRatioPreset
 import com.example.domain.model.ClipProject
-import com.example.domain.model.ClipSegment
 import com.example.domain.model.CloudAutoUpdateState
+import com.example.domain.model.ExportContainerFormat
 import com.example.domain.model.PopularVideoItem
 import com.example.domain.model.SocialSourcePlatform
 import com.example.domain.model.StudioImportSource
 import com.example.domain.model.TargetPlatform
 import com.example.domain.model.UndoHistoryUiState
 import com.example.domain.model.VideoFilterPreset
-import com.example.domain.model.VideoMetadata
-import com.example.ui.components.AiDemoNoticeBanner
-import com.example.ui.components.AiRobotMascot
-import com.example.ui.components.AldiLogoClapperboard
-import com.example.ui.components.ClipTimestampRangeSelector
-import com.example.ui.components.GlobalUndoRedoControls
 import com.example.ui.components.MainVideoPlayer
+import com.example.ui.components.ProEditionCapabilitiesDialog
 import com.example.ui.components.SocialLinkPreviewCard
+import com.example.ui.components.StudioHelpDialog
+import com.example.ui.components.StudioSettingsDialog
+import com.example.ui.components.V10AiAutoClipCard
+import com.example.ui.components.V10ClipEditorCard
+import com.example.ui.components.V10EmptyPreviewStage
+import com.example.ui.components.V10ExportStudioCard
+import com.example.ui.components.V10FeaturesChecklistCard
+import com.example.ui.components.V10ImportVideoCard
+import com.example.ui.components.V10StatusFooterStrip
+import com.example.ui.components.V10StudioTopHeader
+import com.example.ui.components.V10SubtitleStudioCard
+import com.example.ui.components.V10WelcomeHeroBanner
 import com.example.ui.components.VideoFilterControlsCard
 import com.example.ui.components.formatDurationShort
-import com.example.ui.components.formatTimecode
 import com.example.ui.state.CloudSyncUiState
 import com.example.ui.state.StudioUiState
-import com.example.ui.theme.ActionButtonGradient
-import com.example.ui.theme.BrandNeonGradient
 import com.example.ui.theme.CosmicBackground
 import com.example.ui.theme.CosmicOutline
 import com.example.ui.theme.CosmicSurface
@@ -173,6 +168,12 @@ fun StudioScreen(
     onExportManualClip: () -> Unit,
     onEnqueueManualClip: () -> Unit = {},
     onPlatformSelected: (TargetPlatform) -> Unit,
+    onAspectRatioSelected: (AspectRatioPreset) -> Unit = {},
+    onContainerFormatSelected: (ExportContainerFormat) -> Unit = {},
+    onClearSelectedVideo: () -> Unit = {},
+    onOpenClipEditor: () -> Unit = {},
+    onOpenSubtitleStudio: () -> Unit = {},
+    onOpenExportsGallery: () -> Unit = {},
     onFocusTopicChanged: (String) -> Unit,
     onWatermarkChanged: (Boolean) -> Unit = {},
     onAnalyzeClick: () -> Unit,
@@ -181,6 +182,7 @@ fun StudioScreen(
     onOpenProject: (Long) -> Unit,
     onDeleteProject: (Long) -> Unit,
     onOpenWebStudio: () -> Unit = {},
+    onSwitchToWebMode: () -> Unit = {},
     userDisplayName: String? = null,
     cloudSyncState: CloudSyncUiState = CloudSyncUiState.Synced(0),
     cloudUpdateState: CloudAutoUpdateState = CloudAutoUpdateState(),
@@ -193,7 +195,18 @@ fun StudioScreen(
 ) {
     var selectedLinkHint by remember { mutableStateOf("https://youtu.be/... atau https://vt.tiktok.com/...") }
     var showCloudUpdateDialog by remember { mutableStateOf(false) }
+    var showProCapabilitiesDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    var showHelpDialog by remember { mutableStateOf(false) }
+    var showFilterPanel by remember { mutableStateOf(false) }
+    var showFullscreenPlayer by remember { mutableStateOf(false) }
     val popularCatalogItems by PopularVideosCatalog.itemsFlow.collectAsStateWithLifecycle()
+
+    val videoKey = studioState.selectedVideo?.uriString ?: "empty"
+    var playheadPositionMs by remember(videoKey) { mutableLongStateOf(0L) }
+    var seekRequest by remember(videoKey) { mutableStateOf<Pair<Long, Long>?>(null) }
+    var playRangeRequest by remember(videoKey) { mutableStateOf<Triple<Long, Long, Long>?>(null) }
+    var triggerNonce by remember { mutableLongStateOf(0L) }
 
     val lazyListState = rememberLazyListState()
 
@@ -262,132 +275,321 @@ fun StudioScreen(
     }
 
     LaunchedEffect(studioState.selectedVideo?.uriString, studioState.isLoadingVideo) {
-        val targetKey = when {
-            studioState.isLoadingVideo -> "loading_video_workspace"
-            studioState.selectedVideo != null -> "selected_video_workspace"
-            else -> null
-        } ?: return@LaunchedEffect
-        val idx = lazyListState.layoutInfo.totalItemsCount.takeIf { it > 0 }?.let {
-            val keys = listOfNotNull(
-                "header",
-                if (userDisplayName != null) "cloud_bar" else null,
-                "hero",
-                "source_grid",
-                "batch_card",
-                if (studioState.importSource == StudioImportSource.SOCIAL_LINK) "social_input" else null,
-                "ai_notice",
-                if (studioState.errorMessage != null) "studio_notice" else null,
-                if (studioState.isLoadingVideo) "loading_video_workspace" else null,
-                "selected_video_workspace"
-            )
-            keys.indexOf(targetKey).takeIf { i -> i >= 0 }
-        }
-        if (idx != null) {
-            lazyListState.animateScrollToItem(idx)
+        if (studioState.selectedVideo != null) {
+            lazyListState.animateScrollToItem(2)
         }
     }
 
-    Box(
+    val activeVideo = studioState.selectedVideo
+    val hasPlayableVideo = activeVideo != null && activeVideo.hasPlayableStream
+    val totalBatchJobs = batchQueueCount + exportRenderQueueCount
+
+    val previewStageContent: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (activeVideo != null) {
+                if (activeVideo.hasPlayableStream) {
+                    MainVideoPlayer(
+                        videoUri = Uri.parse(activeVideo.uriString),
+                        videoWidth = activeVideo.width,
+                        videoHeight = activeVideo.height,
+                        videoFilter = studioState.selectedFilter,
+                        brightness = studioState.brightness,
+                        autoPlay = true,
+                        seekRequest = seekRequest,
+                        playRangeRequest = playRangeRequest,
+                        onPositionChanged = { pos -> playheadPositionMs = pos },
+                        onMediaResolved = { dur, w, h ->
+                            onMediaResolved(activeVideo.uriString, dur, w, h)
+                        },
+                        onPickAnotherVideo = launchPhotoPicker,
+                        onSwitchToWebMode = onSwitchToWebMode,
+                        onOpenFullscreen = { showFullscreenPlayer = true },
+                        onOpenSettings = { showFilterPanel = !showFilterPanel }
+                    )
+                } else {
+                    SocialLinkPreviewCard(
+                        title = activeVideo.title,
+                        platformName = activeVideo.sourcePlatform?.displayName ?: "Sosial Media",
+                        authorName = activeVideo.authorName,
+                        thumbnailUrl = activeVideo.thumbnailUrl,
+                        statusNote = activeVideo.streamStatusNote,
+                        onAttachLocalVideo = launchPhotoPicker,
+                        originalUrl = activeVideo.originalShareUrl ?: activeVideo.uriString,
+                        resolvedUrl = activeVideo.uriString
+                    )
+                }
+            } else {
+                V10EmptyPreviewStage(
+                    onPickVideo = launchPhotoPicker,
+                    onOpenSettings = { showSettingsDialog = true }
+                )
+            }
+
+            AnimatedVisibility(visible = hasPlayableVideo && showFilterPanel) {
+                VideoFilterControlsCard(
+                    selectedFilter = studioState.selectedFilter,
+                    brightness = studioState.brightness,
+                    onFilterSelected = onFilterSelected,
+                    onBrightnessChanged = onBrightnessChanged,
+                    onResetFilters = onResetFilters
+                )
+            }
+        }
+    }
+
+    val importVideoCardContent: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            V10ImportVideoCard(
+                onPickVideo = launchPhotoPicker,
+                onPickDocument = launchDocumentPicker,
+                onToggleLinkInput = {
+                    val next = if (studioState.importSource == StudioImportSource.SOCIAL_LINK) {
+                        StudioImportSource.GALLERY
+                    } else {
+                        StudioImportSource.SOCIAL_LINK
+                    }
+                    onImportSourceChanged(next)
+                },
+                onPickYouTube = {
+                    selectedLinkHint = "https://youtu.be/... atau youtube.com/watch?v=..."
+                    onImportSourceChanged(StudioImportSource.SOCIAL_LINK)
+                },
+                onPickTikTok = {
+                    selectedLinkHint = "https://vt.tiktok.com/... atau tiktok.com/@user/video/..."
+                    onImportSourceChanged(StudioImportSource.SOCIAL_LINK)
+                },
+                onPickInstagram = {
+                    selectedLinkHint = "https://instagram.com/reel/... atau URL video lainnya"
+                    onImportSourceChanged(StudioImportSource.SOCIAL_LINK)
+                },
+                onPickFacebook = {
+                    selectedLinkHint = "https://fb.watch/... atau facebook.com/reel/..."
+                    onImportSourceChanged(StudioImportSource.SOCIAL_LINK)
+                },
+                onPickX = {
+                    selectedLinkHint = "https://x.com/user/status/... atau twitter.com/..."
+                    onImportSourceChanged(StudioImportSource.SOCIAL_LINK)
+                },
+                isLoadingVideo = studioState.isLoadingVideo,
+                isLinkInputVisible = studioState.importSource == StudioImportSource.SOCIAL_LINK
+            )
+
+            AnimatedVisibility(visible = studioState.importSource == StudioImportSource.SOCIAL_LINK) {
+                SocialLinkImportCard(
+                    linkInput = studioState.linkInput,
+                    placeholderHint = selectedLinkHint,
+                    isLoading = studioState.isLoadingVideo,
+                    isExporting = isExporting,
+                    onLinkInputChanged = onLinkInputChanged,
+                    onResolveClick = onResolveSocialLink,
+                    onDirectExportClick = { onDirectExportLink(studioState.linkInput) },
+                    onEnqueueUrl = { onEnqueueSingleUrl(studioState.linkInput) }
+                )
+            }
+        }
+    }
+
+    val clipEditorCardContent: @Composable () -> Unit = {
+        V10ClipEditorCard(
+            hasVideo = activeVideo != null,
+            thumbnails = studioState.filmstripThumbnails,
+            isLoadingThumbnails = studioState.isLoadingThumbnails,
+            totalDurationMs = activeVideo?.durationMs ?: 30_000L,
+            trimStartMs = studioState.trimStartMs,
+            trimEndMs = if (activeVideo != null) studioState.trimEndMs else 15_000L,
+            playheadPositionMs = playheadPositionMs,
+            isSuggestingTimestamps = studioState.isSuggestingTimestamps,
+            suggestedHighlights = studioState.suggestedHighlights,
+            onRangeChanged = onStudioTrimChanged,
+            onSeekPreview = { targetMs ->
+                triggerNonce += 1L
+                seekRequest = targetMs to triggerNonce
+            },
+            onSetStartToPlayhead = {
+                if (activeVideo == null) {
+                    launchPhotoPicker()
+                } else {
+                    val safeEnd = studioState.trimEndMs.coerceAtLeast(1_000L)
+                    val nextStart = playheadPositionMs.coerceIn(0L, (safeEnd - 1_000L).coerceAtLeast(0L))
+                    onStudioTrimChanged(nextStart, safeEnd)
+                }
+            },
+            onSetEndToPlayhead = {
+                if (activeVideo == null) {
+                    launchPhotoPicker()
+                } else {
+                    val maxDur = activeVideo.durationMs.coerceAtLeast(1_500L)
+                    val safeStart = studioState.trimStartMs.coerceIn(0L, maxDur - 1_000L)
+                    val nextEnd = playheadPositionMs.coerceIn((safeStart + 1_000L).coerceAtMost(maxDur), maxDur)
+                    onStudioTrimChanged(safeStart, nextEnd)
+                }
+            },
+            onPreviewClip = {
+                if (!hasPlayableVideo) {
+                    launchPhotoPicker()
+                } else {
+                    triggerNonce += 1L
+                    playRangeRequest = Triple(studioState.trimStartMs, studioState.trimEndMs, triggerNonce)
+                }
+            },
+            onDeleteClip = {
+                if (activeVideo != null) {
+                    onClearSelectedVideo()
+                } else {
+                    launchPhotoPicker()
+                }
+            },
+            onOpenFullEditor = {
+                if (activeVideo == null && recentProjects.isEmpty()) {
+                    launchPhotoPicker()
+                } else {
+                    onOpenClipEditor()
+                }
+            },
+            onSuggestTimestamps = onSuggestTimestamps
+        )
+    }
+
+    val subtitleCardContent: @Composable () -> Unit = {
+        V10SubtitleStudioCard(
+            onAddSubtitleClick = {
+                if (activeVideo == null && recentProjects.isEmpty()) {
+                    launchPhotoPicker()
+                } else {
+                    onOpenSubtitleStudio()
+                }
+            }
+        )
+    }
+
+    val aiAutoClipCardContent: @Composable () -> Unit = {
+        V10AiAutoClipCard(
+            hasVideo = activeVideo != null,
+            isAnalyzing = studioState.isAnalyzing,
+            focusTopic = studioState.focusTopic,
+            isFindingLocalHighlights = studioState.isFindingLocalHighlights,
+            localHighlightStatus = studioState.localHighlightStatus,
+            localSceneHighlights = studioState.localSceneHighlights,
+            selectedLocalHighlightIndex = studioState.selectedLocalHighlightIndex,
+            onFocusTopicChanged = onFocusTopicChanged,
+            onAnalyzeClick = {
+                if (activeVideo == null) {
+                    launchPhotoPicker()
+                } else {
+                    onAnalyzeClick()
+                }
+            },
+            onFindLocalHighlights = onFindLocalHighlights,
+            onClearLocalHighlights = onClearLocalHighlights,
+            onSelectLocalHighlight = { index ->
+                onSelectLocalHighlight(index)
+                val item = studioState.localSceneHighlights.getOrNull(index)
+                if (item != null) {
+                    triggerNonce += 1L
+                    seekRequest = item.startMs to triggerNonce
+                }
+            }
+        )
+    }
+
+    val exportStudioCardContent: @Composable () -> Unit = {
+        V10ExportStudioCard(
+            hasVideo = activeVideo != null,
+            isExporting = isExporting,
+            selectedFormat = studioState.selectedContainerFormat,
+            selectedAspectRatio = studioState.selectedAspectRatio,
+            selectedPlatform = studioState.selectedPlatform,
+            includeWatermark = studioState.includeWatermark,
+            onExportVideo = {
+                if (activeVideo == null) {
+                    launchPhotoPicker()
+                } else {
+                    onExportManualClip()
+                }
+            },
+            onEnqueueExport = {
+                if (activeVideo == null) {
+                    launchPhotoPicker()
+                } else {
+                    onEnqueueManualClip()
+                }
+            },
+            onFormatSelected = onContainerFormatSelected,
+            onRatioSelected = onAspectRatioSelected,
+            onPlatformSelected = onPlatformSelected,
+            onWatermarkChanged = onWatermarkChanged
+        )
+    }
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(CosmicBackground),
         contentAlignment = Alignment.TopCenter
     ) {
+        val isBentoWide = maxWidth >= 720.dp
+
         LazyColumn(
             state = lazyListState,
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 680.dp),
+                .widthIn(max = 1120.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item(key = "header") {
-                HomeTopHeader(
+                V10StudioTopHeader(
                     undoState = undoState,
+                    notificationCount = totalBatchJobs,
                     onUndo = onUndo,
                     onRedo = onRedo,
-                    onOpenWebStudio = onOpenWebStudio
+                    onOpenProInfo = { showProCapabilitiesDialog = true },
+                    onOpenNotifications = onOpenBatchQueue,
+                    onOpenSettings = { showSettingsDialog = true }
                 )
             }
 
-            if (userDisplayName != null) {
-                item(key = "cloud_bar") {
-                    CloudAccountStatusBar(
-                        displayName = userDisplayName,
-                        cloudSyncState = cloudSyncState,
-                        cloudUpdateState = cloudUpdateState,
-                        onOpenCloudUpdates = { showCloudUpdateDialog = true },
-                        onSignOut = onSignOut
-                    )
-                }
+            item(key = "welcome_banner") {
+                V10WelcomeHeroBanner()
             }
 
-            item(key = "hero") {
-                StudioHeroCard(
-                    hasSelectedVideo = studioState.selectedVideo != null,
-                    isLoadingVideo = studioState.isLoadingVideo,
-                    onPickVideo = launchPhotoPicker,
-                    onPickDocument = { launchDocumentPicker() }
-                )
-            }
-
-            item(key = "source_grid") {
-                SourcePickerGrid(
-                    activeSource = studioState.importSource,
-                    onPickGallery = launchPhotoPicker,
-                    onAddCustomUrl = {
-                        selectedLinkHint = "https://example.com/video.mp4 atau link sosmed…"
-                        onImportSourceChanged(StudioImportSource.SOCIAL_LINK)
-                    },
-                    onPickYouTube = {
-                        selectedLinkHint = "https://youtu.be/... atau youtube.com/watch?v=..."
-                        onImportSourceChanged(StudioImportSource.SOCIAL_LINK)
-                    },
-                    onPickTikTok = {
-                        selectedLinkHint = "https://vt.tiktok.com/... atau tiktok.com/@user/video/..."
-                        onImportSourceChanged(StudioImportSource.SOCIAL_LINK)
-                    },
-                    onPickInstagram = {
-                        selectedLinkHint = "https://instagram.com/reel/... atau URL video lainnya"
-                        onImportSourceChanged(StudioImportSource.SOCIAL_LINK)
-                    },
-                    onPickFacebook = {
-                        selectedLinkHint = "https://fb.watch/... atau facebook.com/reel/..."
-                        onImportSourceChanged(StudioImportSource.SOCIAL_LINK)
-                    },
-                    onPickX = {
-                        selectedLinkHint = "https://x.com/user/status/... atau twitter.com/..."
-                        onImportSourceChanged(StudioImportSource.SOCIAL_LINK)
+            if (studioState.isLoadingVideo) {
+                item(key = "loading_video_workspace") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = CosmicSurface,
+                        border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("loading_video_workspace_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = FuturisticCyan,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Membuka & Memeriksa File Video…",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "Menyiapkan akses pemutar HD & timeline klip",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.78f)
+                                )
+                            }
+                        }
                     }
-                )
-            }
-
-            item(key = "batch_card") {
-                BatchQueueHomeCard(
-                    queueCount = batchQueueCount + exportRenderQueueCount,
-                    isBatchRunning = isBatchRunning || isRenderQueueRunning,
-                    onPickMultiple = launchMultiPhotoPicker,
-                    onOpenQueue = onOpenBatchQueue
-                )
-            }
-
-            if (studioState.importSource == StudioImportSource.SOCIAL_LINK) {
-                item(key = "social_input") {
-                    SocialLinkImportCard(
-                        linkInput = studioState.linkInput,
-                        placeholderHint = selectedLinkHint,
-                        isLoading = studioState.isLoadingVideo,
-                        isExporting = isExporting,
-                        onLinkInputChanged = onLinkInputChanged,
-                        onResolveClick = onResolveSocialLink,
-                        onDirectExportClick = { onDirectExportLink(studioState.linkInput) },
-                        onEnqueueUrl = { onEnqueueSingleUrl(studioState.linkInput) }
-                    )
                 }
-            }
-
-            item(key = "ai_notice") {
-                AiDemoNoticeBanner(compact = true)
             }
 
             if (studioState.errorMessage != null) {
@@ -419,95 +621,89 @@ fun StudioScreen(
                 }
             }
 
-            if (studioState.isLoadingVideo) {
-                item(key = "loading_video_workspace") {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = CosmicSurface,
-                        border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.55f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("loading_video_workspace_card")
+            if (isBentoWide) {
+                // Expanded Bento Grid mirroring the reference dashboard
+                item(key = "bento_main_grid") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.Top
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        Column(
+                            modifier = Modifier.weight(1.42f),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            CircularProgressIndicator(
-                                color = FuturisticCyan,
-                                strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "Membuka & Memeriksa File Video…",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "Menyiapkan akses pemutar HD & timeline klip",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.78f)
-                                )
-                            }
+                            previewStageContent()
+                            clipEditorCardContent()
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            importVideoCardContent()
+                            V10FeaturesChecklistCard()
                         }
                     }
                 }
-            }
 
-            item(key = "selected_video_workspace") {
-                AnimatedVisibility(visible = studioState.selectedVideo != null) {
-                    val video = studioState.selectedVideo
-                    if (video != null) {
-                        SelectedVideoWorkspaceCard(
-                            video = video,
-                            thumbnails = studioState.filmstripThumbnails,
-                            trimStartMs = studioState.trimStartMs,
-                            trimEndMs = studioState.trimEndMs,
-                            selectedFilter = studioState.selectedFilter,
-                            brightness = studioState.brightness,
-                            suggestedHighlights = studioState.suggestedHighlights,
-                            isSuggestingTimestamps = studioState.isSuggestingTimestamps,
-                            localSceneHighlights = studioState.localSceneHighlights,
-                            isFindingLocalHighlights = studioState.isFindingLocalHighlights,
-                            localHighlightStatus = studioState.localHighlightStatus,
-                            selectedLocalHighlightIndex = studioState.selectedLocalHighlightIndex,
-                            isExporting = isExporting,
-                            selectedPlatform = studioState.selectedPlatform,
-                            focusTopic = studioState.focusTopic,
-                            includeWatermark = studioState.includeWatermark,
-                            isAnalyzing = studioState.isAnalyzing,
-                            undoState = undoState,
-                            onUndo = onUndo,
-                            onRedo = onRedo,
-                            onAttachLocalVideo = launchPhotoPicker,
-                            onMediaResolved = { dur, w, h ->
-                                onMediaResolved(video.uriString, dur, w, h)
-                            },
-                            onTrimChanged = onStudioTrimChanged,
-                            onFilterSelected = onFilterSelected,
-                            onBrightnessChanged = onBrightnessChanged,
-                            onResetFilters = onResetFilters,
-                            onSuggestTimestamps = onSuggestTimestamps,
-                            onFindLocalHighlights = onFindLocalHighlights,
-                            onClearLocalHighlights = onClearLocalHighlights,
-                            onSelectLocalHighlight = onSelectLocalHighlight,
-                            onExportManualClip = onExportManualClip,
-                            onEnqueueManualClip = onEnqueueManualClip,
-                            onPlatformSelected = onPlatformSelected,
-                            onFocusTopicChanged = onFocusTopicChanged,
-                            onWatermarkChanged = onWatermarkChanged,
-                            onAnalyzeClick = onAnalyzeClick
-                        )
+                item(key = "bento_bottom_cards") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) { subtitleCardContent() }
+                        Box(modifier = Modifier.weight(1.1f)) { aiAutoClipCardContent() }
+                        Box(modifier = Modifier.weight(1f)) { exportStudioCardContent() }
                     }
+                }
+            } else {
+                // Mobile portrait vertical stack matching all 5 workflow sections cleanly
+                item(key = "preview_stage") {
+                    previewStageContent()
+                }
+                item(key = "import_card") {
+                    importVideoCardContent()
+                }
+                item(key = "clip_editor_card") {
+                    clipEditorCardContent()
+                }
+                item(key = "subtitle_card") {
+                    subtitleCardContent()
+                }
+                item(key = "ai_autoclip_card") {
+                    aiAutoClipCardContent()
+                }
+                item(key = "export_studio_card") {
+                    exportStudioCardContent()
+                }
+                item(key = "features_card") {
+                    V10FeaturesChecklistCard()
                 }
             }
 
-            // Popular Today carousel
-            item {
+            item(key = "batch_card") {
+                BatchQueueHomeCard(
+                    queueCount = totalBatchJobs,
+                    isBatchRunning = isBatchRunning || isRenderQueueRunning,
+                    onPickMultiple = launchMultiPhotoPicker,
+                    onOpenQueue = onOpenBatchQueue
+                )
+            }
+
+            if (userDisplayName != null) {
+                item(key = "cloud_bar") {
+                    CloudAccountStatusBar(
+                        displayName = userDisplayName,
+                        cloudSyncState = cloudSyncState,
+                        cloudUpdateState = cloudUpdateState,
+                        onOpenCloudUpdates = { showCloudUpdateDialog = true },
+                        onSignOut = onSignOut
+                    )
+                }
+            }
+
+            item(key = "popular_carousel") {
                 PopularTodayCarousel(
                     items = popularCatalogItems,
                     onSelectPopularVideo = onSelectPopularVideo,
@@ -515,7 +711,7 @@ fun StudioScreen(
                 )
             }
 
-            item {
+            item(key = "recent_header") {
                 Text(
                     text = stringResource(R.string.studio_recent_projects),
                     style = MaterialTheme.typography.titleLarge,
@@ -524,7 +720,7 @@ fun StudioScreen(
             }
 
             if (recentProjects.isEmpty()) {
-                item {
+                item(key = "no_projects") {
                     Card(
                         shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(containerColor = CosmicSurface),
@@ -559,6 +755,82 @@ fun StudioScreen(
                     )
                 }
             }
+
+            item(key = "status_footer") {
+                V10StatusFooterStrip(onOpenExports = onOpenExportsGallery)
+            }
+        }
+
+        if (showFullscreenPlayer && activeVideo != null && activeVideo.hasPlayableStream) {
+            Dialog(
+                onDismissRequest = { showFullscreenPlayer = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Surface(
+                    color = CosmicBackground,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = activeVideo.title,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { showFullscreenPlayer = false },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Tutup layar penuh", tint = Color.White)
+                            }
+                        }
+                        MainVideoPlayer(
+                            videoUri = Uri.parse(activeVideo.uriString),
+                            videoWidth = activeVideo.width,
+                            videoHeight = activeVideo.height,
+                            videoFilter = studioState.selectedFilter,
+                            brightness = studioState.brightness,
+                            autoPlay = true,
+                            onMediaResolved = { dur, w, h ->
+                                onMediaResolved(activeVideo.uriString, dur, w, h)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    showFullscreenPlayer = false
+                                    onOpenClipEditor()
+                                },
+                                modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                            ) {
+                                Text("Buka Editor Studio Pro", color = FuturisticCyan)
+                            }
+                            Button(
+                                onClick = { showFullscreenPlayer = false },
+                                modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                            ) {
+                                Text("Selesai")
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         if (showCloudUpdateDialog) {
@@ -571,84 +843,28 @@ fun StudioScreen(
                 onCheckPlayStoreUpdate = onCheckPlayStoreUpdate
             )
         }
-    }
-}
 
-@Composable
-private fun HomeTopHeader(
-    undoState: UndoHistoryUiState,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
-    onOpenWebStudio: () -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.weight(1f)
-        ) {
-            AldiLogoClapperboard(modifier = Modifier.size(38.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "${stringResource(R.string.splash_brand_prefix)} ",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                    color = Color.White
-                )
-                Text(
-                    text = stringResource(R.string.splash_brand_accent),
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        brush = BrandNeonGradient
-                    )
-                )
-            }
+        if (showProCapabilitiesDialog) {
+            ProEditionCapabilitiesDialog(
+                onDismiss = { showProCapabilitiesDialog = false },
+                onOpenBatchQueue = onOpenBatchQueue
+            )
         }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            if (undoState.canUndo || undoState.canRedo) {
-                GlobalUndoRedoControls(
-                    undoState = undoState,
-                    onUndo = onUndo,
-                    onRedo = onRedo,
-                    showActionLabel = false
-                )
-            }
+        if (showSettingsDialog) {
+            StudioSettingsDialog(
+                userDisplayName = userDisplayName,
+                cloudSyncState = cloudSyncState,
+                onDismiss = { showSettingsDialog = false },
+                onOpenCloudUpdates = { showCloudUpdateDialog = true },
+                onOpenBatchQueue = onOpenBatchQueue,
+                onOpenWebStudio = onOpenWebStudio,
+                onSignOut = onSignOut
+            )
+        }
 
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = NeonPurple.copy(alpha = 0.18f),
-                border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.65f)),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .clickable(onClick = onOpenWebStudio)
-                    .minimumInteractiveComponentSize()
-                    .testTag("open_web_studio_button")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Public,
-                        contentDescription = stringResource(R.string.home_open_web_studio),
-                        tint = FuturisticCyan,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.home_open_web_studio),
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
-                    )
-                }
-            }
+        if (showHelpDialog) {
+            StudioHelpDialog(onDismiss = { showHelpDialog = false })
         }
     }
 }
@@ -820,358 +1036,6 @@ private fun CloudAccountStatusBar(
 }
 
 @Composable
-private fun StudioHeroCard(
-    hasSelectedVideo: Boolean,
-    isLoadingVideo: Boolean,
-    onPickVideo: () -> Unit,
-    onPickDocument: () -> Unit
-) {
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.2.dp, BrandNeonGradient),
-        colors = CardDefaults.cardColors(containerColor = CosmicSurface)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFF1A1147),
-                            Color(0xFF0C1738),
-                            Color(0xFF1F0F42)
-                        )
-                    )
-                )
-                .padding(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = FuturisticCyan.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.6f))
-                        ) {
-                            Text(
-                                text = stringResource(R.string.studio_hero_badge),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = FuturisticCyan,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = Color(0xFF10B981).copy(alpha = 0.18f),
-                            border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.55f))
-                        ) {
-                            Text(
-                                text = "AI ULTRA",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = Color(0xFF6EE7B7),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = stringResource(R.string.studio_hero_title),
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = Color.White
-                    )
-
-                    Text(
-                        text = stringResource(R.string.studio_hero_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.80f),
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf("9:16 • 4:5", "HD 1080p", "Auto Subtitle").forEach { cap ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = Color.White.copy(alpha = 0.08f)
-                            ) {
-                                Text(
-                                    text = cap,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.88f),
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Button(
-                            onClick = onPickVideo,
-                            enabled = !isLoadingVideo,
-                            shape = RoundedCornerShape(50),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = NeonPurple,
-                                contentColor = Color.White
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("pick_video_button")
-                        ) {
-                            if (isLoadingVideo) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color.White
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.VideoLibrary,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(
-                                    if (hasSelectedVideo) R.string.studio_change_video else R.string.studio_pick_video
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = onPickDocument,
-                            enabled = !isLoadingVideo,
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("pick_video_document_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.FolderOpen,
-                                contentDescription = "Pilih File dari Folder atau Downloads",
-                                tint = FuturisticCyan,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-
-                AiRobotMascot(modifier = Modifier.size(112.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun SourcePickerGrid(
-    activeSource: StudioImportSource,
-    onPickGallery: () -> Unit,
-    onAddCustomUrl: () -> Unit,
-    onPickYouTube: () -> Unit,
-    onPickTikTok: () -> Unit,
-    onPickInstagram: () -> Unit,
-    onPickFacebook: () -> Unit,
-    onPickX: () -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.home_pick_source_title),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = Color.White
-            )
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = if (activeSource == StudioImportSource.SOCIAL_LINK) {
-                    FuturisticCyan.copy(alpha = 0.22f)
-                } else {
-                    NeonPurple.copy(alpha = 0.2f)
-                },
-                border = BorderStroke(
-                    1.dp,
-                    if (activeSource == StudioImportSource.SOCIAL_LINK) FuturisticCyan else NeonPurple
-                ),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .clickable(onClick = onAddCustomUrl)
-                    .minimumInteractiveComponentSize()
-                    .testTag("home_add_url_chip")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.AddLink,
-                        contentDescription = null,
-                        tint = FuturisticCyan,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.home_add_url_cta),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
-                    )
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            SourceActionTile(
-                label = stringResource(R.string.home_source_gallery),
-                icon = Icons.Filled.FolderOpen,
-                gradientColors = listOf(Color(0xFF1D4ED8), Color(0xFF0284C7)),
-                borderColor = if (activeSource == StudioImportSource.GALLERY) FuturisticCyan else CosmicOutline,
-                onClick = onPickGallery,
-                testTag = "source_tab_gallery",
-                modifier = Modifier.weight(1f)
-            )
-            SourceActionTile(
-                label = stringResource(R.string.home_source_youtube),
-                icon = Icons.Filled.PlayCircleFilled,
-                gradientColors = listOf(Color(0xFFDC2626), Color(0xFF991B1B)),
-                borderColor = if (activeSource == StudioImportSource.SOCIAL_LINK) Color(0xFFF87171) else CosmicOutline,
-                onClick = onPickYouTube,
-                testTag = "source_card_youtube",
-                modifier = Modifier.weight(1f)
-            )
-            SourceActionTile(
-                label = stringResource(R.string.home_source_tiktok),
-                icon = Icons.Filled.MusicNote,
-                gradientColors = listOf(Color(0xFF111827), Color(0xFF1E293B)),
-                borderColor = FuturisticCyan.copy(alpha = 0.65f),
-                onClick = onPickTikTok,
-                testTag = "source_tab_link",
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            SourceActionTile(
-                label = stringResource(R.string.home_source_instagram),
-                icon = Icons.Filled.CameraAlt,
-                gradientColors = listOf(NeonPurple, NeonMagenta),
-                borderColor = NeonMagenta.copy(alpha = 0.7f),
-                onClick = onPickInstagram,
-                testTag = "source_card_instagram",
-                modifier = Modifier.weight(1f)
-            )
-            SourceActionTile(
-                label = stringResource(R.string.home_source_facebook),
-                icon = Icons.Filled.Public,
-                gradientColors = listOf(Color(0xFF1E40AF), Color(0xFF2563EB)),
-                borderColor = Color(0xFF60A5FA).copy(alpha = 0.7f),
-                onClick = onPickFacebook,
-                testTag = "source_card_facebook",
-                modifier = Modifier.weight(1f)
-            )
-            SourceActionTile(
-                label = stringResource(R.string.home_source_x),
-                icon = Icons.Filled.Link,
-                gradientColors = listOf(Color(0xFF0F172A), Color(0xFF334155)),
-                borderColor = FuturisticCyan.copy(alpha = 0.6f),
-                onClick = onPickX,
-                testTag = "source_card_x",
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun SourceActionTile(
-    label: String,
-    icon: ImageVector,
-    gradientColors: List<Color>,
-    borderColor: Color,
-    onClick: () -> Unit,
-    testTag: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.2.dp, borderColor),
-        modifier = modifier
-            .height(92.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Brush.verticalGradient(gradientColors))
-                .padding(horizontal = 6.dp, vertical = 10.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.18f),
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = label,
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun BatchQueueHomeCard(
     queueCount: Int,
     isBatchRunning: Boolean,
@@ -1337,9 +1201,7 @@ private fun PopularTodayCarousel(
             }
         }
 
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(items, key = { it.id }) { item ->
                 Card(
                     shape = RoundedCornerShape(16.dp),
@@ -1464,13 +1326,13 @@ private fun SocialLinkImportCard(
     val supportedPlatforms = listOf("YouTube", "TikTok", "Instagram", "Facebook", "X / Twitter", "Threads", "Vimeo", "URL .mp4")
 
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = CosmicSurface),
         border = BorderStroke(1.dp, NeonPurple.copy(alpha = 0.6f))
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1482,14 +1344,10 @@ private fun SocialLinkImportCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Link,
-                        contentDescription = null,
-                        tint = FuturisticCyan
-                    )
+                    Icon(Icons.Filled.Link, contentDescription = null, tint = FuturisticCyan)
                     Text(
                         text = stringResource(R.string.studio_link_card_title),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                     )
                 }
                 if (detectedPlatform != null) {
@@ -1509,12 +1367,6 @@ private fun SocialLinkImportCard(
                 }
             }
 
-            Text(
-                text = stringResource(R.string.studio_link_card_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1533,11 +1385,11 @@ private fun SocialLinkImportCard(
                     ) {
                         Text(
                             text = label,
-                            style = MaterialTheme.typography.labelMedium.copy(
+                            style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = if (isMatched) FontWeight.Bold else FontWeight.Medium
                             ),
                             color = if (isMatched) Color.White else FuturisticCyan,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -1557,10 +1409,7 @@ private fun SocialLinkImportCard(
                                 onClick = { onLinkInputChanged("") },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Clear,
-                                    contentDescription = "Hapus link"
-                                )
+                                Icon(Icons.Filled.Clear, contentDescription = "Hapus link")
                             }
                         }
                         IconButton(
@@ -1598,30 +1447,26 @@ private fun SocialLinkImportCard(
                         containerColor = NeonPurple,
                         contentColor = Color.White
                     ),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .weight(1.4f)
-                        .height(48.dp)
+                        .height(46.dp)
                         .testTag("fetch_social_link_button")
                 ) {
                     if (isLoading) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(17.dp),
                             strokeWidth = 2.dp,
                             color = Color.White
                         )
-                        Spacer(modifier = Modifier.size(8.dp))
+                        Spacer(modifier = Modifier.size(6.dp))
                         Text(stringResource(R.string.studio_link_fetching), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     } else {
-                        Icon(
-                            imageVector = Icons.Filled.Link,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.size(6.dp))
                         Text(
                             text = stringResource(R.string.studio_link_fetch_button),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1632,17 +1477,17 @@ private fun SocialLinkImportCard(
                     onClick = onEnqueueUrl,
                     enabled = linkInput.isNotBlank() && !isLoading,
                     border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .weight(0.9f)
-                        .height(48.dp)
+                        .height(46.dp)
                         .testTag("enqueue_single_url_button")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.QueuePlayNext,
                         contentDescription = null,
                         tint = FuturisticCyan,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
@@ -1654,545 +1499,27 @@ private fun SocialLinkImportCard(
                 }
             }
 
-            val canDirectExport = linkInput.isNotBlank() && !isLoading && !isExporting
             Button(
                 onClick = onDirectExportClick,
-                enabled = canDirectExport,
+                enabled = linkInput.isNotBlank() && !isLoading && !isExporting,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color(0xFF0E7490),
                     contentColor = Color.White
                 ),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(46.dp)
                     .testTag("direct_export_link_button")
             ) {
-                Icon(
-                    imageVector = Icons.Filled.MovieCreation,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
+                Icon(Icons.Filled.MovieCreation, contentDescription = null, modifier = Modifier.size(17.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = stringResource(R.string.studio_link_direct_export_cta),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SelectedVideoWorkspaceCard(
-    video: VideoMetadata,
-    thumbnails: List<android.graphics.Bitmap>,
-    trimStartMs: Long,
-    trimEndMs: Long,
-    selectedFilter: VideoFilterPreset,
-    brightness: Float,
-    suggestedHighlights: List<ClipSegment>,
-    isSuggestingTimestamps: Boolean,
-    localSceneHighlights: List<com.example.media.LocalSceneHighlight>,
-    isFindingLocalHighlights: Boolean,
-    localHighlightStatus: String,
-    selectedLocalHighlightIndex: Int?,
-    isExporting: Boolean,
-    selectedPlatform: TargetPlatform,
-    focusTopic: String,
-    includeWatermark: Boolean,
-    isAnalyzing: Boolean,
-    undoState: UndoHistoryUiState,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
-    onAttachLocalVideo: () -> Unit,
-    onMediaResolved: (Long, Int, Int) -> Unit,
-    onTrimChanged: (Long, Long) -> Unit,
-    onFilterSelected: (VideoFilterPreset) -> Unit,
-    onBrightnessChanged: (Float) -> Unit,
-    onResetFilters: () -> Unit,
-    onSuggestTimestamps: () -> Unit,
-    onFindLocalHighlights: () -> Unit,
-    onClearLocalHighlights: () -> Unit,
-    onSelectLocalHighlight: (Int) -> Unit,
-    onExportManualClip: () -> Unit,
-    onEnqueueManualClip: () -> Unit,
-    onPlatformSelected: (TargetPlatform) -> Unit,
-    onFocusTopicChanged: (String) -> Unit,
-    onWatermarkChanged: (Boolean) -> Unit,
-    onAnalyzeClick: () -> Unit
-) {
-    var playheadPositionMs by remember(video.uriString) { mutableLongStateOf(0L) }
-    var seekRequest by remember(video.uriString) { mutableStateOf<Pair<Long, Long>?>(null) }
-    var playRangeRequest by remember(video.uriString) { mutableStateOf<Triple<Long, Long, Long>?>(null) }
-    var triggerNonce by remember { mutableLongStateOf(0L) }
-
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = CosmicSurface),
-        border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.45f))
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = video.title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val authorPrefix = if (!video.authorName.isNullOrBlank()) "${video.authorName} • " else ""
-                    Text(
-                        text = "$authorPrefix${video.width}x${video.height} • Durasi ${formatDurationShort(video.durationMs)}",
-                        style = MonoTimecodeStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (video.hasPlayableStream) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFF10B981).copy(alpha = 0.18f),
-                            border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.55f))
-                        ) {
-                            Text(
-                                text = "HD LANCAR",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color(0xFF6EE7B7),
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = NeonPurple.copy(alpha = 0.22f),
-                        border = BorderStroke(1.dp, NeonPurple.copy(alpha = 0.6f))
-                    ) {
-                        Text(
-                            text = video.sourcePlatform?.displayName?.uppercase() ?: "SIAP",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            if (video.hasPlayableStream) {
-                MainVideoPlayer(
-                    videoUri = Uri.parse(video.uriString),
-                    videoWidth = video.width,
-                    videoHeight = video.height,
-                    videoFilter = selectedFilter,
-                    brightness = brightness,
-                    autoPlay = true,
-                    seekRequest = seekRequest,
-                    playRangeRequest = playRangeRequest,
-                    onPositionChanged = { pos -> playheadPositionMs = pos },
-                    onMediaResolved = onMediaResolved,
-                    onPickAnotherVideo = onAttachLocalVideo
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = CosmicSurfaceElevated,
-                    border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.4f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("studio_local_autoclip_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "✦ AI Auto Clip — mode lokal beta",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White
-                        )
-                        Text(
-                            text = "Mencari perubahan adegan visual langsung di HP. Ini analisis dasar, bukan penilaian viral berbasis AI semantik.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = onFindLocalHighlights,
-                                enabled = !isFindingLocalHighlights,
-                                border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1.4f)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("studio_local_autoclip_find_button")
-                            ) {
-                                if (isFindingLocalHighlights) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = FuturisticCyan
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Menganalisis…",
-                                        color = FuturisticCyan,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                } else {
-                                    Text(
-                                        text = "Cari momen otomatis",
-                                        color = FuturisticCyan,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            OutlinedButton(
-                                onClick = onClearLocalHighlights,
-                                enabled = !isFindingLocalHighlights,
-                                border = BorderStroke(1.dp, CosmicOutline),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("studio_local_autoclip_clear_button")
-                            ) {
-                                Text(
-                                    text = "Hapus hasil",
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Text(
-                            text = localHighlightStatus,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = FuturisticCyan,
-                            modifier = Modifier.testTag("studio_local_autoclip_status")
-                        )
-                        if (localSceneHighlights.isNotEmpty()) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(7.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                localSceneHighlights.forEachIndexed { index, item ->
-                                    val isSelected = selectedLocalHighlightIndex == index
-                                    val startSec = String.format(Locale.US, "%.1f", item.startMs / 1000.0)
-                                    val endSec = String.format(Locale.US, "%.1f", item.endMs / 1000.0)
-                                    OutlinedButton(
-                                        onClick = {
-                                            onSelectLocalHighlight(index)
-                                            triggerNonce += 1L
-                                            seekRequest = item.startMs to triggerNonce
-                                        },
-                                        border = BorderStroke(
-                                            width = if (isSelected) 1.5.dp else 1.dp,
-                                            color = if (isSelected) NeonPurple else CosmicOutline
-                                        ),
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            containerColor = if (isSelected) NeonPurple.copy(alpha = 0.22f) else CosmicSurface
-                                        ),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("studio_local_autoclip_candidate_$index")
-                                    ) {
-                                        Text(
-                                            text = "Klip ${index + 1} • $startSec–$endSec detik",
-                                            style = MonoTimecodeStyle,
-                                            color = if (isSelected) Color.White else FuturisticCyan,
-                                            modifier = Modifier.fillMaxWidth(),
-                                            textAlign = TextAlign.Start
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                ClipTimestampRangeSelector(
-                    thumbnails = thumbnails,
-                    totalDurationMs = video.durationMs,
-                    startMs = trimStartMs,
-                    endMs = trimEndMs,
-                    playheadPositionMs = playheadPositionMs,
-                    isExporting = isExporting,
-                    onRangeChanged = onTrimChanged,
-                    onSeekPreview = { targetMs ->
-                        triggerNonce += 1L
-                        seekRequest = targetMs to triggerNonce
-                    },
-                    onPreviewClipRange = {
-                        triggerNonce += 1L
-                        playRangeRequest = Triple(trimStartMs, trimEndMs, triggerNonce)
-                    },
-                    onExportClipRange = onExportManualClip
-                )
-
-                VideoFilterControlsCard(
-                    selectedFilter = selectedFilter,
-                    brightness = brightness,
-                    onFilterSelected = onFilterSelected,
-                    onBrightnessChanged = onBrightnessChanged,
-                    onResetFilters = onResetFilters
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    GlobalUndoRedoControls(
-                        undoState = undoState,
-                        onUndo = onUndo,
-                        onRedo = onRedo,
-                        showActionLabel = true
-                    )
-
-                    OutlinedButton(
-                        onClick = onEnqueueManualClip,
-                        border = BorderStroke(1.dp, NeonPurple.copy(alpha = 0.7f)),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("studio_enqueue_manual_clip_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.QueuePlayNext,
-                            contentDescription = null,
-                            tint = FuturisticCyan,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "Antrekan Klip",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = FuturisticCyan
-                        )
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = onSuggestTimestamps,
-                    enabled = !isSuggestingTimestamps,
-                    border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .testTag("suggest_timestamps_button")
-                ) {
-                    if (isSuggestingTimestamps) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text(stringResource(R.string.studio_suggesting_timestamps))
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = FuturisticCyan,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text(stringResource(R.string.studio_suggest_timestamps))
-                    }
-                }
-
-                if (suggestedHighlights.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = stringResource(R.string.studio_suggested_ranges_title),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            suggestedHighlights.forEachIndexed { index, clip ->
-                                val isApplied = trimStartMs == clip.startMs && trimEndMs == clip.endMs
-                                FilterChip(
-                                    selected = isApplied,
-                                    onClick = {
-                                        onTrimChanged(clip.startMs, clip.endMs)
-                                        triggerNonce += 1L
-                                        seekRequest = clip.startMs to triggerNonce
-                                    },
-                                    label = {
-                                        Text(
-                                            text = "#${index + 1} (${clip.viralScore}) • ${formatTimecode(clip.startMs)}–${formatTimecode(clip.endMs)}",
-                                            style = MonoTimecodeStyle
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("suggested_range_chip_$index")
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
-                SocialLinkPreviewCard(
-                    title = video.title,
-                    platformName = video.sourcePlatform?.displayName ?: "Sosial Media",
-                    authorName = video.authorName,
-                    thumbnailUrl = video.thumbnailUrl,
-                    statusNote = video.streamStatusNote,
-                    onAttachLocalVideo = onAttachLocalVideo,
-                    originalUrl = video.originalShareUrl ?: video.uriString,
-                    resolvedUrl = video.uriString
-                )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.studio_target_platform),
-                    style = MaterialTheme.typography.titleSmall
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TargetPlatform.entries.forEach { platform ->
-                        val selected = platform == selectedPlatform
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onPlatformSelected(platform) },
-                            label = { Text(platform.displayName) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = NeonPurple.copy(alpha = 0.25f),
-                                selectedLabelColor = Color.White
-                            ),
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        )
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.watermark_section_title),
-                    style = MaterialTheme.typography.titleSmall
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = !includeWatermark,
-                        onClick = { onWatermarkChanged(false) },
-                        label = { Text(stringResource(R.string.watermark_none_label)) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = FuturisticCyan.copy(alpha = 0.22f),
-                            selectedLabelColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("studio_watermark_none_chip")
-                    )
-                    FilterChip(
-                        selected = includeWatermark,
-                        onClick = { onWatermarkChanged(true) },
-                        label = { Text(stringResource(R.string.watermark_brand_label)) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = NeonPurple.copy(alpha = 0.25f),
-                            selectedLabelColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("studio_watermark_brand_chip")
-                    )
-                }
-            }
-
-            OutlinedTextField(
-                value = focusTopic,
-                onValueChange = onFocusTopicChanged,
-                label = { Text(stringResource(R.string.studio_focus_topic_label)) },
-                placeholder = { Text(stringResource(R.string.studio_focus_topic_hint)) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("focus_topic_input")
-            )
-
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(enabled = !isAnalyzing, onClick = onAnalyzeClick)
-                    .testTag("analyze_clips_button")
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(ActionButtonGradient),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (isAnalyzing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White
-                            )
-                            Text(
-                                text = stringResource(R.string.studio_analyzing_progress),
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.studio_analyze_button),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
             }
         }
     }
@@ -2306,11 +1633,7 @@ private fun CloudAutoUpdateDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.CloudDownload,
-                    contentDescription = null,
-                    tint = FuturisticCyan
-                )
+                Icon(Icons.Filled.CloudDownload, contentDescription = null, tint = FuturisticCyan)
                 Text(
                     text = stringResource(R.string.cloud_update_dialog_title),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
@@ -2425,11 +1748,7 @@ private fun CloudAutoUpdateDialog(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                     } else {
-                        Icon(
-                            imageVector = Icons.Filled.CloudSync,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(Icons.Filled.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                     }
                     Text(
@@ -2469,4 +1788,3 @@ private fun CloudAutoUpdateDialog(
         }
     )
 }
-

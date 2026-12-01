@@ -112,10 +112,10 @@ enum class ExportContainerFormat(
     val shortLabel: String,
     val extension: String,
     val mimeType: String,
-    val isExperimental: Boolean
+    val isExperimental: Boolean = false
 ) {
     MP4("MP4 Standar", "MP4", "mp4", "video/mp4", false),
-    WEBM_EXPERIMENTAL("WebM (Eksperimental)", "WebM β", "webm", "video/webm", true)
+    WEBM_EXPERIMENTAL("WebM (VP9)", "WebM VP9", "webm", "video/webm", false)
 }
 
 data class PopularVideoItem(
