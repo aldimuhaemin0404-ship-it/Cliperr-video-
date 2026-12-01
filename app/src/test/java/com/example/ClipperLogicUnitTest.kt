@@ -169,10 +169,17 @@ class ClipperLogicUnitTest {
     }
 
     @Test
-    fun socialLinkResolverExtractsUrlsCorrectly() {
+    fun socialLinkResolverExtractsUrlsAndValidatesSocialQueryDelimiters() {
         val resolver = SocialLinkResolver()
-        val extracted = resolver.extractFirstUrl("Cek video keren ini https://vt.tiktok.com/ZSexample/ sekarang")
+        val extracted = resolver.extractFirstUrl("Cek video keren ini (https://vt.tiktok.com/ZSexample/)!")
         assertEquals("https://vt.tiktok.com/ZSexample/", extracted)
+
+        val messySocialUrl = "https://www.facebook.com/watch/?v=123456&tracking[0]=abc|def"
+        val normalized = UrlSecurityValidator.normalizeAndValidateExternalHttpUrl(messySocialUrl)
+        assertNotNull(normalized)
+        assertTrue(UrlSecurityValidator.isSafeExternalHttpUrl(normalized))
+        assertEquals(SocialSourcePlatform.FACEBOOK, resolver.detectPlatform(normalized!!))
+
         assertEquals(
             SocialSourcePlatform.YOUTUBE,
             resolver.detectPlatform("https://youtu.be/dQw4w9WgXcQ")
@@ -225,8 +232,23 @@ class ClipperLogicUnitTest {
             SocialLinkResolver.buildSafeEmbedUrl("https://www.tiktok.com/@creator/video/7312345678901234567")
         )
         assertEquals(
+            "https://www.tiktok.com/embed/v2/7312345678901234567",
+            SocialLinkResolver.buildSafeEmbedUrl("https://m.tiktok.com/v/7312345678901234567.html")
+        )
+        assertEquals(
             "https://www.instagram.com/p/C9xYz123AbC/embed",
             SocialLinkResolver.buildSafeEmbedUrl("https://www.instagram.com/reel/C9xYz123AbC/")
+        )
+        assertEquals(
+            "https://www.instagram.com/p/C9xYz123AbC/embed",
+            SocialLinkResolver.buildSafeEmbedUrl("https://www.instagram.com/share/reel/C9xYz123AbC/")
+        )
+        assertNotNull(
+            SocialLinkResolver.buildSafeEmbedUrl("https://www.facebook.com/share/r/1AbCdEfGh/")
+        )
+        assertEquals(
+            "https://platform.twitter.com/embed/Tweet.html?id=1890123456789012345",
+            SocialLinkResolver.buildSafeEmbedUrl("https://x.com/i/status/1890123456789012345")
         )
         assertEquals(
             "https://player.vimeo.com/video/987654321",

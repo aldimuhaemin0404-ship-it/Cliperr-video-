@@ -59,7 +59,7 @@ class MainActivity : ComponentActivity() {
 
     private fun extractSharedText(intent: Intent?): String? {
         if (intent == null) return null
-        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+        if (intent.action == Intent.ACTION_SEND && (intent.type == null || intent.type?.startsWith("text/") == true)) {
             val rawText = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() } ?: return null
             return SocialLinkResolver().extractFirstUrl(rawText)
         }

@@ -73,7 +73,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -207,8 +209,10 @@ fun StudioScreen(
     var seekRequest by remember(videoKey) { mutableStateOf<Pair<Long, Long>?>(null) }
     var playRangeRequest by remember(videoKey) { mutableStateOf<Triple<Long, Long, Long>?>(null) }
     var triggerNonce by remember { mutableLongStateOf(0L) }
+    var socialPlayTriggerNonce by remember(videoKey) { mutableLongStateOf(0L) }
 
     val lazyListState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
 
     val openDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -315,7 +319,8 @@ fun StudioScreen(
                         statusNote = activeVideo.streamStatusNote,
                         onAttachLocalVideo = launchPhotoPicker,
                         originalUrl = activeVideo.originalShareUrl ?: activeVideo.uriString,
-                        resolvedUrl = activeVideo.uriString
+                        resolvedUrl = activeVideo.uriString,
+                        playTriggerNonce = socialPlayTriggerNonce
                     )
                 }
             } else {
@@ -425,8 +430,13 @@ fun StudioScreen(
                 }
             },
             onPreviewClip = {
-                if (!hasPlayableVideo) {
+                if (activeVideo == null) {
                     launchPhotoPicker()
+                } else if (!hasPlayableVideo) {
+                    socialPlayTriggerNonce += 1L
+                    coroutineScope.launch {
+                        lazyListState.animateScrollToItem(2)
+                    }
                 } else {
                     triggerNonce += 1L
                     playRangeRequest = Triple(studioState.trimStartMs, studioState.trimEndMs, triggerNonce)

@@ -1817,16 +1817,12 @@ class ClipperViewModel(
             }
             return
         }
-        if (!video.hasPlayableStream) {
-            _statusBannerMessage.value = "Tautkan file video lokal atau URL stream video langsung untuk membuka Editor & Subtitle."
-            return
-        }
         viewModelScope.launch {
             try {
                 val cleanTopic = current.focusTopic.trim().ifEmpty { video.title }
                 val project = ClipProject(
                     title = video.title,
-                    sourceUri = video.uriString,
+                    sourceUri = video.originalShareUrl?.takeIf { !video.hasPlayableStream } ?: video.uriString,
                     durationMs = video.durationMs,
                     width = video.width,
                     height = video.height,
@@ -1835,7 +1831,7 @@ class ClipperViewModel(
                     sourcePlatformName = video.sourcePlatform?.displayName,
                     authorName = video.authorName,
                     thumbnailUrl = video.thumbnailUrl,
-                    hasPlayableStream = true,
+                    hasPlayableStream = video.hasPlayableStream,
                     isPlaceholderAi = false
                 )
                 val manualSegment = ClipSegment(

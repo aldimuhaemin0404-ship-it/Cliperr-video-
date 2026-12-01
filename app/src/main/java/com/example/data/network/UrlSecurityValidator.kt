@@ -60,7 +60,10 @@ object UrlSecurityValidator {
             "https://$trimmed"
         }
 
-        val uri = runCatching { URI(candidate) }.getOrNull() ?: return null
+        val uri = runCatching { URI(candidate) }.getOrElse {
+            val encodedPathQuery = sanitizeNonAuthorityDelimiters(candidate)
+            runCatching { URI(encodedPathQuery) }.getOrNull()
+        } ?: return null
         val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
         if (scheme != "http" && scheme != "https") return null
         if (!uri.rawUserInfo.isNullOrEmpty() || !uri.userInfo.isNullOrEmpty()) return null
@@ -74,6 +77,35 @@ object UrlSecurityValidator {
         if (!isSafeHostname(asciiHost)) return null
 
         return uri.toASCIIString()
+    }
+
+    private fun sanitizeNonAuthorityDelimiters(candidate: String): String {
+        val schemeEnd = candidate.indexOf("://")
+        if (schemeEnd < 0) return candidate
+        val authorityStart = schemeEnd + 3
+        val pathStart = candidate.indexOfAny(charArrayOf('/', '?', '#'), startIndex = authorityStart)
+        if (pathStart < 0) return candidate
+
+        val head = candidate.substring(0, pathStart)
+        val tail = candidate.substring(pathStart)
+        val sanitizedTail = buildString(tail.length + 16) {
+            for (ch in tail) {
+                when (ch) {
+                    '[' -> append("%5B")
+                    ']' -> append("%5D")
+                    '{' -> append("%7B")
+                    '}' -> append("%7D")
+                    '|' -> append("%7C")
+                    '^' -> append("%5E")
+                    '`' -> append("%60")
+                    '\\' -> append("%5C")
+                    '<' -> append("%3C")
+                    '>' -> append("%3E")
+                    else -> append(ch)
+                }
+            }
+        }
+        return head + sanitizedTail
     }
 
     fun isSafeHostname(rawHost: String): Boolean {

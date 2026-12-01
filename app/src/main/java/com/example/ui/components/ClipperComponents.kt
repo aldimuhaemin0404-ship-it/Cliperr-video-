@@ -6,6 +6,7 @@ import android.net.Uri
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -137,6 +138,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.network.ExternalLinkOpener
 import com.example.data.network.SocialLinkResolver
 import com.example.data.network.UrlSecurityValidator
 import com.example.domain.model.AspectRatioPreset
@@ -172,6 +174,26 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 
+private fun loadSocialWebUrl(webView: WebView, targetUrl: String) {
+    val headers = when {
+        targetUrl.contains("youtube.com", ignoreCase = true) ||
+            targetUrl.contains("youtube-nocookie.com", ignoreCase = true) ->
+            mapOf("Referer" to "https://www.youtube.com/")
+        targetUrl.contains("tiktok.com", ignoreCase = true) ->
+            mapOf("Referer" to "https://www.tiktok.com/")
+        targetUrl.contains("instagram.com", ignoreCase = true) ->
+            mapOf("Referer" to "https://www.instagram.com/")
+        targetUrl.contains("facebook.com", ignoreCase = true) ->
+            mapOf("Referer" to "https://www.facebook.com/")
+        else -> emptyMap()
+    }
+    if (headers.isNotEmpty()) {
+        webView.loadUrl(targetUrl, headers)
+    } else {
+        webView.loadUrl(targetUrl)
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun SocialLinkPreviewCard(
@@ -183,19 +205,33 @@ fun SocialLinkPreviewCard(
     onAttachLocalVideo: () -> Unit,
     modifier: Modifier = Modifier,
     originalUrl: String? = null,
-    resolvedUrl: String? = null
+    resolvedUrl: String? = null,
+    playTriggerNonce: Long = 0L
 ) {
-    val uriHandler = LocalUriHandler.current
-    val safeOriginalUrl = remember(originalUrl, resolvedUrl) {
-        originalUrl?.takeIf { UrlSecurityValidator.isSafeExternalHttpUrl(it) }
-            ?: resolvedUrl?.takeIf { UrlSecurityValidator.isSafeExternalHttpUrl(it) }
+    val context = LocalContext.current
+    val safePageUrl = remember(resolvedUrl, originalUrl) {
+        UrlSecurityValidator.normalizeAndValidateExternalHttpUrl(resolvedUrl)
+            ?: UrlSecurityValidator.normalizeAndValidateExternalHttpUrl(originalUrl)
+    }
+    val safeOriginalUrl = remember(originalUrl, safePageUrl) {
+        UrlSecurityValidator.normalizeAndValidateExternalHttpUrl(originalUrl) ?: safePageUrl
     }
     val embedPlayerUrl = remember(resolvedUrl, originalUrl) {
         SocialLinkResolver.buildSafeEmbedUrl(resolvedUrl)
             ?: SocialLinkResolver.buildSafeEmbedUrl(originalUrl)
     }
-    var showEmbeddedPlayer by remember(embedPlayerUrl, originalUrl) { mutableStateOf(false) }
-    var embedNotice by remember(embedPlayerUrl) { mutableStateOf<String?>(null) }
+    var useFullWebPage by remember(embedPlayerUrl, safePageUrl) {
+        mutableStateOf(embedPlayerUrl == null)
+    }
+    val activeWebUrl = if (!useFullWebPage && embedPlayerUrl != null) embedPlayerUrl else safePageUrl
+    var showEmbeddedPlayer by remember(safePageUrl, embedPlayerUrl) { mutableStateOf(false) }
+    var embedNotice by remember(activeWebUrl) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(playTriggerNonce) {
+        if (playTriggerNonce > 0L && activeWebUrl != null) {
+            showEmbeddedPlayer = true
+        }
+    }
 
     Surface(
         modifier = modifier
@@ -206,10 +242,11 @@ fun SocialLinkPreviewCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            if (showEmbeddedPlayer && embedPlayerUrl != null) {
-                var webViewRef by remember(embedPlayerUrl) { mutableStateOf<WebView?>(null) }
+            if (showEmbeddedPlayer && activeWebUrl != null) {
+                var webViewRef by remember(safePageUrl, embedPlayerUrl) { mutableStateOf<WebView?>(null) }
+                var loadedTargetUrl by remember(safePageUrl, embedPlayerUrl) { mutableStateOf<String?>(null) }
 
-                DisposableEffect(embedPlayerUrl) {
+                DisposableEffect(safePageUrl, embedPlayerUrl) {
                     onDispose {
                         webViewRef?.apply {
                             stopLoading()
@@ -223,7 +260,7 @@ fun SocialLinkPreviewCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
+                        .height(if (useFullWebPage) 360.dp else 240.dp)
                         .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                         .background(Color.Black)
                         .testTag("social_link_embedded_player")
@@ -235,6 +272,11 @@ fun SocialLinkPreviewCard(
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                     ViewGroup.LayoutParams.MATCH_PARENT
                                 )
+                                val currentWebView = this
+                                CookieManager.getInstance().apply {
+                                    setAcceptCookie(true)
+                                    setAcceptThirdPartyCookies(currentWebView, true)
+                                }
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
                                 settings.allowFileAccess = false
@@ -243,6 +285,9 @@ fun SocialLinkPreviewCard(
                                 settings.mediaPlaybackRequiresUserGesture = false
                                 settings.loadWithOverviewMode = true
                                 settings.useWideViewPort = true
+                                settings.javaScriptCanOpenWindowsAutomatically = true
+                                settings.userAgentString =
+                                    "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
                                 webChromeClient = WebChromeClient()
                                 webViewClient = object : WebViewClient() {
                                     override fun shouldOverrideUrlLoading(
@@ -250,7 +295,14 @@ fun SocialLinkPreviewCard(
                                         request: WebResourceRequest?
                                     ): Boolean {
                                         val target = request?.url?.toString()
-                                        return !UrlSecurityValidator.isSafeExternalHttpUrl(target)
+                                        if (UrlSecurityValidator.isSafeExternalHttpUrl(target)) {
+                                            return false
+                                        }
+                                        val fallbackHttp = ExternalLinkOpener.extractSafeBrowserFallbackFromIntentUrl(target)
+                                        if (fallbackHttp != null && view != null) {
+                                            loadSocialWebUrl(view, fallbackHttp)
+                                        }
+                                        return true
                                     }
 
                                     override fun onReceivedError(
@@ -260,7 +312,7 @@ fun SocialLinkPreviewCard(
                                     ) {
                                         if (request?.isForMainFrame == true) {
                                             Log.w("SocialLinkPreviewCard", "Embed load issue: ${error?.description}")
-                                            embedNotice = "Pemutar web dibatasi sementara oleh platform. Buka link di browser atau tautkan video lokal."
+                                            embedNotice = "Pemutar web sementara belum termuat. Coba Mode Halaman Web atau buka di browser/aplikasi."
                                         }
                                     }
 
@@ -272,27 +324,75 @@ fun SocialLinkPreviewCard(
                                         val status = errorResponse?.statusCode ?: 0
                                         if (request?.isForMainFrame == true && status >= 400) {
                                             Log.w("SocialLinkPreviewCard", "Embed HTTP status: $status")
-                                            embedNotice = "Halaman video membatasi sematan ($status). Buka link asli atau pilih file video lokal."
+                                            embedNotice = "Sematan platform membatasi tampilan ($status). Ketuk 'Halaman Web' atau 'Buka Luar'."
                                         }
                                     }
                                 }
                                 webViewRef = this
-                                loadUrl(embedPlayerUrl)
+                                loadedTargetUrl = activeWebUrl
+                                loadSocialWebUrl(this, activeWebUrl)
                             }
                         },
                         update = { view ->
-                            if (view.url != embedPlayerUrl) {
+                            if (loadedTargetUrl != activeWebUrl) {
                                 embedNotice = null
-                                view.loadUrl(embedPlayerUrl)
+                                loadedTargetUrl = activeWebUrl
+                                loadSocialWebUrl(view, activeWebUrl)
                             }
                         },
                         modifier = Modifier.fillMaxSize()
                     )
 
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (embedPlayerUrl != null && safePageUrl != null) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color(0xCC0A0F24),
+                                border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        embedNotice = null
+                                        useFullWebPage = !useFullWebPage
+                                    }
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("toggle_social_web_mode_button")
+                            ) {
+                                Text(
+                                    text = if (useFullWebPage) "Mode Embed" else "Halaman Web",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FuturisticCyan,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { showEmbeddedPlayer = false },
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.72f))
+                                .minimumInteractiveComponentSize()
+                                .testTag("close_social_embed_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Tutup pemutar",
+                                tint = Color.White
+                            )
+                        }
+                    }
+
                     if (embedNotice != null) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = Color(0xE00B0F1E),
+                            color = Color(0xE80B0F1E),
                             border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.65f)),
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -308,44 +408,41 @@ fun SocialLinkPreviewCard(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (!useFullWebPage && safePageUrl != null) {
+                                        TextButton(
+                                            onClick = {
+                                                embedNotice = null
+                                                useFullWebPage = true
+                                            },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Text("Buka Halaman Web", color = FuturisticCyan)
+                                        }
+                                    }
                                     TextButton(
                                         onClick = {
                                             embedNotice = null
-                                            webViewRef?.reload()
+                                            webViewRef?.let { loadSocialWebUrl(it, activeWebUrl) }
                                         },
                                         modifier = Modifier.minimumInteractiveComponentSize()
                                     ) {
-                                        Text("Muat Ulang", color = FuturisticCyan)
+                                        Text("Muat Ulang", color = Color.White)
                                     }
                                     if (safeOriginalUrl != null) {
                                         TextButton(
-                                            onClick = { runCatching { uriHandler.openUri(safeOriginalUrl) } },
+                                            onClick = { ExternalLinkOpener.openExternalUrlWithToast(context, safeOriginalUrl) },
                                             modifier = Modifier.minimumInteractiveComponentSize()
                                         ) {
-                                            Text("Buka Link", color = Color.White)
+                                            Text("Buka Luar", color = FuturisticCyan)
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-
-                    IconButton(
-                        onClick = { showEmbeddedPlayer = false },
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.68f))
-                            .minimumInteractiveComponentSize()
-                            .testTag("close_social_embed_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Tutup pemutar",
-                            tint = Color.White
-                        )
                     }
                 }
             } else {
@@ -355,7 +452,7 @@ fun SocialLinkPreviewCard(
                         .height(196.dp)
                         .background(Color(0xFF0E131D))
                         .then(
-                            if (embedPlayerUrl != null) {
+                            if (activeWebUrl != null) {
                                 Modifier.clickable { showEmbeddedPlayer = true }
                             } else {
                                 Modifier
@@ -391,7 +488,7 @@ fun SocialLinkPreviewCard(
                         )
                     }
 
-                    if (embedPlayerUrl != null) {
+                    if (activeWebUrl != null) {
                         Box(
                             modifier = Modifier
                                 .size(56.dp)
@@ -402,7 +499,7 @@ fun SocialLinkPreviewCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = "Putar video di aplikasi",
+                                contentDescription = "Buka & putar tautan di aplikasi",
                                 tint = Color.White,
                                 modifier = Modifier.size(32.dp)
                             )
@@ -462,7 +559,7 @@ fun SocialLinkPreviewCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (embedPlayerUrl != null && !showEmbeddedPlayer) {
+                if (activeWebUrl != null && !showEmbeddedPlayer) {
                     Button(
                         onClick = { showEmbeddedPlayer = true },
                         colors = ButtonDefaults.buttonColors(
@@ -480,21 +577,46 @@ fun SocialLinkPreviewCard(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text("Putar Video di Aplikasi")
+                        Text(
+                            if (embedPlayerUrl != null) {
+                                "Putar Video di Aplikasi"
+                            } else {
+                                "Buka & Putar Link di Aplikasi"
+                            }
+                        )
+                    }
+                }
+                if (safeOriginalUrl != null) {
+                    OutlinedButton(
+                        onClick = { ExternalLinkOpener.openExternalUrlWithToast(context, safeOriginalUrl) },
+                        border = BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("open_original_social_link_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            tint = FuturisticCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text("Buka Link di $platformName / Browser", color = Color.White)
                     }
                 }
                 Button(
                     onClick = onAttachLocalVideo,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (embedPlayerUrl != null && !showEmbeddedPlayer) {
+                        containerColor = if (activeWebUrl != null && !showEmbeddedPlayer) {
                             CosmicSurfaceElevated
                         } else {
                             NeonPurple
                         },
                         contentColor = Color.White
                     ),
-                    border = if (embedPlayerUrl != null && !showEmbeddedPlayer) {
-                        BorderStroke(1.dp, FuturisticCyan.copy(alpha = 0.7f))
+                    border = if (activeWebUrl != null && !showEmbeddedPlayer) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     } else {
                         null
                     },
@@ -511,24 +633,6 @@ fun SocialLinkPreviewCard(
                     )
                     Spacer(modifier = Modifier.size(8.dp))
                     Text(stringResource(R.string.studio_link_attach_local))
-                }
-                if (safeOriginalUrl != null) {
-                    OutlinedButton(
-                        onClick = { runCatching { uriHandler.openUri(safeOriginalUrl) } },
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .testTag("open_original_social_link_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text("Buka Link di $platformName / Browser")
-                    }
                 }
             }
         }

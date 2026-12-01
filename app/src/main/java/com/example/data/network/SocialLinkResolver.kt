@@ -58,21 +58,28 @@ class SocialLinkResolver(
                 }
                 host.contains("tiktok.com") -> {
                     val videoIdx = segments.indexOf("video")
-                    val id = if (videoIdx >= 0) segments.getOrNull(videoIdx + 1) else null
+                    val id = when {
+                        videoIdx >= 0 -> segments.getOrNull(videoIdx + 1)
+                        segments.firstOrNull() == "v" -> segments.getOrNull(1)?.substringBefore(".html")
+                        else -> null
+                    }
                     id?.takeIf { it.matches(Regex("^[0-9]{10,24}$")) }
                         ?.let { "https://www.tiktok.com/embed/v2/$it" }
                 }
                 host.contains("instagram.com") -> {
                     val kind = segments.firstOrNull()
-                    val code = if (kind == "reel" || kind == "reels" || kind == "p" || kind == "tv") {
-                        segments.getOrNull(1)
-                    } else null
+                    val code = when {
+                        kind == "reel" || kind == "reels" || kind == "p" || kind == "tv" -> segments.getOrNull(1)
+                        kind == "share" && (segments.getOrNull(1) == "reel" || segments.getOrNull(1) == "p") -> segments.getOrNull(2)
+                        else -> null
+                    }
                     code?.takeIf { it.matches(Regex("^[a-zA-Z0-9_-]{5,30}$")) }
                         ?.let { "https://www.instagram.com/p/$it/embed" }
                 }
                 host.contains("facebook.com") || host == "fb.watch" || host == "fb.com" -> {
                     val isVideoPath = host == "fb.watch" ||
-                        segments.any { it == "videos" || it == "reel" || it == "watch" } ||
+                        segments.any { it == "videos" || it == "reel" || it == "reels" || it == "watch" } ||
+                        (segments.firstOrNull() == "share" && segments.getOrNull(1) in setOf("v", "r")) ||
                         normalized.contains("watch", ignoreCase = true)
                     if (isVideoPath) {
                         val encodedTarget = URLEncoder.encode(normalized, "UTF-8")
@@ -107,13 +114,13 @@ class SocialLinkResolver(
         if (trimmed.isEmpty()) return null
         val match = URL_EXTRACT_REGEX.find(trimmed)?.value
         val candidate = if (match != null) {
-            match.trimEnd('.', ',', ';', '!', '?')
+            match.trimEnd('.', ',', ';', '!', '?', ')', ']', '"', '\'')
         } else {
             val firstToken = trimmed.split(Regex("""\s+""")).firstOrNull {
                 it.contains('.') && !it.contains(':')
             }
             if (firstToken != null) {
-                "https://${firstToken.trimEnd('.', ',', ';', '!', '?')}"
+                "https://${firstToken.trimEnd('.', ',', ';', '!', '?', ')', ']', '"', '\'')}"
             } else {
                 return null
             }
@@ -181,9 +188,20 @@ class SocialLinkResolver(
             )
         }
 
-        // 2. Fetch official oEmbed metadata (YouTube, TikTok, Vimeo) + HTML OpenGraph/JSON-LD
-        val oEmbed = fetchOEmbedIfSupported(finalUrl, resolvedPlatform)
+        // 2. Fetch HTML OpenGraph/JSON-LD first (may also follow short-link redirects like vt.tiktok.com / fb.watch)
         val htmlMeta = fetchHtmlMetadata(finalUrl)
+        val effectivePageUrl = htmlMeta.resolvedPageUrl
+            ?.let { UrlSecurityValidator.normalizeAndValidateExternalHttpUrl(it) }
+            ?: finalUrl
+        val effectivePlatform = detectPlatform(effectivePageUrl).let {
+            if (it == SocialSourcePlatform.OTHER_SOCIAL && resolvedPlatform != SocialSourcePlatform.OTHER_SOCIAL) {
+                resolvedPlatform
+            } else {
+                it
+            }
+        }
+        val oEmbed = fetchOEmbedIfSupported(effectivePageUrl, effectivePlatform)
+            ?: if (effectivePageUrl != finalUrl) fetchOEmbedIfSupported(finalUrl, resolvedPlatform) else null
 
         val candidateStream = htmlMeta.videoStreamUrl
             ?.let { UrlSecurityValidator.normalizeAndValidateExternalHttpUrl(it) }
@@ -205,7 +223,7 @@ class SocialLinkResolver(
 
         val resolvedTitle = oEmbed?.title?.takeIf { it.isNotBlank() }
             ?: cleanedHtmlTitle
-            ?: "Video ${resolvedPlatform.displayName}"
+            ?: "Video ${effectivePlatform.displayName}"
 
         val resolvedAuthor = oEmbed?.authorName?.takeIf { it.isNotBlank() }
             ?: htmlMeta.authorName?.takeIf { it.isNotBlank() }
@@ -213,22 +231,22 @@ class SocialLinkResolver(
         val resolvedThumb = oEmbed?.thumbnailUrl
             ?.let { UrlSecurityValidator.normalizeAndValidateExternalHttpUrl(it) }
             ?: htmlMeta.thumbnailUrl?.let { UrlSecurityValidator.normalizeAndValidateExternalHttpUrl(it) }
-            ?: extractYoutubeFallbackThumbnail(finalUrl, resolvedPlatform)
+            ?: extractYoutubeFallbackThumbnail(effectivePageUrl, effectivePlatform)
 
-        val resolvedWidth = oEmbed?.width ?: htmlMeta.width ?: if (resolvedPlatform == SocialSourcePlatform.YOUTUBE) 1280 else 1080
-        val resolvedHeight = oEmbed?.height ?: htmlMeta.height ?: if (resolvedPlatform == SocialSourcePlatform.YOUTUBE) 720 else 1920
+        val resolvedWidth = oEmbed?.width ?: htmlMeta.width ?: if (effectivePlatform == SocialSourcePlatform.YOUTUBE) 1280 else 1080
+        val resolvedHeight = oEmbed?.height ?: htmlMeta.height ?: if (effectivePlatform == SocialSourcePlatform.YOUTUBE) 720 else 1920
         val resolvedDuration = (oEmbed?.durationSec ?: htmlMeta.durationSec)?.let { it * 1000L } ?: 60_000L
 
         val statusNote = if (candidateStream != null) {
-            "Stream video dari ${resolvedPlatform.displayName} siap diputar, dipotong, dan diekspor langsung ke Galeri."
+            "Stream video dari ${effectivePlatform.displayName} siap diputar, dipotong, dan diekspor langsung ke Galeri."
         } else {
-            "Tautan ${resolvedPlatform.displayName} siap diputar di aplikasi. Karena kebijakan platform membatasi unduhan MP4 langsung dari halaman web, tempel URL video (.mp4 / .m3u8) atau pilih video dari galeri HP untuk langsung diekspor & disimpan ke Galeri."
+            "Tautan ${effectivePlatform.displayName} siap dibuka langsung di aplikasi atau browser. Untuk merender & mengekspor ke Galeri, tempel URL video langsung (.mp4 / .m3u8) atau tautkan file video dari galeri HP."
         }
 
         ResolvedSocialVideo(
             originalUrl = extractedUrl,
-            resolvedPageUrl = finalUrl,
-            platform = resolvedPlatform,
+            resolvedPageUrl = effectivePageUrl,
+            platform = effectivePlatform,
             title = resolvedTitle,
             authorName = resolvedAuthor,
             thumbnailUrl = resolvedThumb,
@@ -393,6 +411,7 @@ class SocialLinkResolver(
     }
 
     private data class HtmlMetadata(
+        val resolvedPageUrl: String? = null,
         val title: String? = null,
         val authorName: String? = null,
         val thumbnailUrl: String? = null,
@@ -411,10 +430,12 @@ class SocialLinkResolver(
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 .build()
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use HtmlMetadata()
+                val finalPageUrl = response.request.url.toString()
+                    .takeIf { UrlSecurityValidator.isSafeExternalHttpUrl(it) }
+                if (!response.isSuccessful) return@use HtmlMetadata(resolvedPageUrl = finalPageUrl)
                 val contentType = response.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
                 if (!contentType.contains("text/html") && !contentType.contains("application/xhtml")) {
-                    return@use HtmlMetadata()
+                    return@use HtmlMetadata(resolvedPageUrl = finalPageUrl)
                 }
                 val rawBytes = response.body?.byteStream()?.use { stream ->
                     val buffer = ByteArray(1024 * 1024)
@@ -425,7 +446,7 @@ class SocialLinkResolver(
                         total += read
                     }
                     String(buffer, 0, total, Charsets.UTF_8)
-                } ?: return@use HtmlMetadata()
+                } ?: return@use HtmlMetadata(resolvedPageUrl = finalPageUrl)
 
                 val title = extractMetaContent(rawBytes, "og:title")
                     ?: extractMetaContent(rawBytes, "twitter:title")
@@ -460,6 +481,7 @@ class SocialLinkResolver(
                 val duration = extractMetaContent(rawBytes, "video:duration")?.toLongOrNull()
 
                 HtmlMetadata(
+                    resolvedPageUrl = finalPageUrl,
                     title = title?.let(::decodeHtmlEntities),
                     authorName = author?.let(::decodeHtmlEntities),
                     thumbnailUrl = thumbnail?.let(::decodeHtmlEntities),
@@ -497,6 +519,11 @@ class SocialLinkResolver(
             ?.replace("\\/", "/")
             ?.replace("\\u002F", "/")
             ?.replace("\\u002f", "/")
+            ?.replace("\\u003D", "=")
+            ?.replace("\\u003d", "=")
+            ?.replace("\\u003F", "?")
+            ?.replace("\\u003f", "?")
+            ?.replace("\\u0026", "&")
     }
 
     private fun extractYoutubeFallbackThumbnail(url: String, platform: SocialSourcePlatform): String? {
