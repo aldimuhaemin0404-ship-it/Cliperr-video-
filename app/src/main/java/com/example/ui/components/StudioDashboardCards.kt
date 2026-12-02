@@ -136,127 +136,133 @@ fun V10StudioTopHeader(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val isCompactPhone = maxWidth < 430.dp
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            AldiLogoClapperboard(modifier = Modifier.size(40.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                AldiLogoClapperboard(modifier = Modifier.size(if (isCompactPhone) 36.dp else 40.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "ALDI ",
+                            style = (if (isCompactPhone) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge).copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontStyle = FontStyle.Italic
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = "AI CLIPPER",
+                            style = (if (isCompactPhone) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge).copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontStyle = FontStyle.Italic,
+                                brush = BrandNeonGradient
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Text(
-                        text = "ALDI ",
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            fontStyle = FontStyle.Italic
+                        text = stringResource(R.string.v10_studio_subtitle),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.4.sp
                         ),
-                        color = Color.White,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = "AI CLIPPER",
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            fontStyle = FontStyle.Italic,
-                            brush = BrandNeonGradient
-                        ),
+                        color = StudioGold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Text(
-                    text = stringResource(R.string.v10_studio_subtitle),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.5.sp
-                    ),
-                    color = StudioGold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            if (undoState.canUndo || undoState.canRedo) {
-                GlobalUndoRedoControls(
-                    undoState = undoState,
-                    onUndo = onUndo,
-                    onRedo = onRedo,
-                    showActionLabel = false
-                )
             }
 
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = StudioGoldContainer,
-                border = BorderStroke(1.dp, StudioGold.copy(alpha = 0.7f)),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onOpenProInfo)
-                    .minimumInteractiveComponentSize()
-                    .testTag("v10_pro_edition_button")
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.WorkspacePremium,
-                        contentDescription = stringResource(R.string.v10_pro_edition_badge),
-                        tint = StudioGold,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.v10_pro_edition_badge),
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = StudioGold,
-                        maxLines = 1
+                if (!isCompactPhone && (undoState.canUndo || undoState.canRedo)) {
+                    GlobalUndoRedoControls(
+                        undoState = undoState,
+                        onUndo = onUndo,
+                        onRedo = onRedo,
+                        showActionLabel = false
                     )
                 }
-            }
 
-            IconButton(
-                onClick = onOpenNotifications,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("v10_notifications_button")
-            ) {
-                BadgedBox(
-                    badge = {
-                        if (notificationCount > 0) {
-                            Badge { Text(notificationCount.toString()) }
-                        }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = StudioGoldContainer,
+                    border = BorderStroke(1.dp, StudioGold.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenProInfo)
+                        .minimumInteractiveComponentSize()
+                        .testTag("v10_pro_edition_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = if (isCompactPhone) 7.dp else 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.WorkspacePremium,
+                            contentDescription = stringResource(R.string.v10_pro_edition_badge),
+                            tint = StudioGold,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (isCompactPhone) "PRO" else stringResource(R.string.v10_pro_edition_badge),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = StudioGold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
+                }
+
+                IconButton(
+                    onClick = onOpenNotifications,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("v10_notifications_button")
+                ) {
+                    BadgedBox(
+                        badge = {
+                            if (notificationCount > 0) {
+                                Badge { Text(notificationCount.toString()) }
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Notifications,
+                            contentDescription = "Antrean & Notifikasi",
+                            tint = Color.White
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("v10_settings_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Notifications,
-                        contentDescription = "Antrean & Notifikasi",
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = stringResource(R.string.v10_nav_settings),
                         tint = Color.White
                     )
                 }
-            }
-
-            IconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("v10_settings_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = stringResource(R.string.v10_nav_settings),
-                    tint = Color.White
-                )
             }
         }
     }

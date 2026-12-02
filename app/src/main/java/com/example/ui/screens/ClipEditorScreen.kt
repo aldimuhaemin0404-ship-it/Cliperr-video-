@@ -45,8 +45,8 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -300,8 +300,7 @@ fun ClipEditorScreen(
             )
         }.onFailure {
             runCatching { localDocumentLauncher.launch(arrayOf("video/*")) }
-        }
-        Unit
+        }.let {}
     }
 
     val launchShareSrt: () -> Unit = {
@@ -1033,7 +1032,8 @@ private fun EditorBottomExportActions(
     onOpenExportSettings: () -> Unit,
     onEnqueueForBackgroundExport: () -> Unit
 ) {
-    val isExportingNow = exportProgress is ExportProgressState.Exporting
+    val activeExport = exportProgress as? ExportProgressState.Exporting
+    val isExportingNow = activeExport != null
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1087,8 +1087,8 @@ private fun EditorBottomExportActions(
                         )
                     }
                     Text(
-                        text = if (isExportingNow) {
-                            val pct = (exportProgress as? ExportProgressState.Exporting)?.progressPercent ?: 0
+                        text = if (activeExport != null) {
+                            val pct = activeExport.progressPercent
                             "Menyimpan ${segment.containerFormat.shortLabel} ($pct%)…"
                         } else if (project.hasPlayableStream) {
                             "Simpan ${segment.containerFormat.shortLabel} ke Galeri HP"
@@ -2524,7 +2524,7 @@ private fun EditorTransitionCard(
                     .testTag("editor_merge_clips_transitions_button")
             ) {
                 Icon(
-                    imageVector = Icons.Filled.MergeType,
+                    imageVector = Icons.AutoMirrored.Filled.CallMerge,
                     contentDescription = null,
                     tint = FuturisticCyan,
                     modifier = Modifier.size(18.dp)

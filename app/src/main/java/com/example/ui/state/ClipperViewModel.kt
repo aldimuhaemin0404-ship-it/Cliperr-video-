@@ -1344,8 +1344,9 @@ class ClipperViewModel(
                     }
                 }
 
-                if (updatedSegForExport != null) {
-                    exportSegment(updatedSegForExport!!, streamUrl)
+                val segmentToExport = updatedSegForExport
+                if (segmentToExport != null) {
+                    exportSegment(segmentToExport, streamUrl)
                 } else {
                     _statusBannerMessage.value = "Link stream MP4 berhasil ditautkan! Ketuk Ekspor untuk simpan ke Galeri."
                 }
@@ -3143,10 +3144,11 @@ class ClipperViewModel(
             try {
                 var project = projectRepository.getProject(segment.projectId)
                 if (project != null && !project.hasPlayableStream) {
-                    val isWebLink = project.sourceUri.startsWith("http://", ignoreCase = true) ||
-                        project.sourceUri.startsWith("https://", ignoreCase = true)
+                    val currentUri = project.sourceUri
+                    val isWebLink = currentUri.startsWith("http://", ignoreCase = true) ||
+                        currentUri.startsWith("https://", ignoreCase = true)
                     val resolvedStream = if (isWebLink) {
-                        runCatching { socialLinkResolver.resolveLink(project!!.sourceUri) }.getOrNull()
+                        runCatching { socialLinkResolver.resolveLink(currentUri) }.getOrNull()
                     } else {
                         null
                     }
@@ -4598,6 +4600,10 @@ class ClipperViewModel(
 
     fun clearStatusBanner() {
         _statusBannerMessage.value = null
+    }
+
+    fun clearStudioError() {
+        _studioState.update { it.copy(errorMessage = null) }
     }
 
     private suspend fun analyzeLocalSceneSegmentsFallback(

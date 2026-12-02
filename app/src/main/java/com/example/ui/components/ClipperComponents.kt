@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -104,6 +105,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -226,6 +228,9 @@ fun SocialLinkPreviewCard(
     val activeWebUrl = if (!useFullWebPage && embedPlayerUrl != null) embedPlayerUrl else safePageUrl
     var showEmbeddedPlayer by remember(safePageUrl, embedPlayerUrl) { mutableStateOf(false) }
     var embedNotice by remember(activeWebUrl) { mutableStateOf<String?>(null) }
+    var webLoadProgress by remember(activeWebUrl) { mutableIntStateOf(0) }
+    var customFullscreenView by remember(safePageUrl, embedPlayerUrl) { mutableStateOf<View?>(null) }
+    var customViewCallback by remember(safePageUrl, embedPlayerUrl) { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
 
     LaunchedEffect(playTriggerNonce) {
         if (playTriggerNonce > 0L && activeWebUrl != null) {
@@ -248,6 +253,9 @@ fun SocialLinkPreviewCard(
 
                 DisposableEffect(safePageUrl, embedPlayerUrl) {
                     onDispose {
+                        runCatching { customViewCallback?.onCustomViewHidden() }
+                        customViewCallback = null
+                        customFullscreenView = null
                         webViewRef?.apply {
                             stopLoading()
                             loadUrl("about:blank")
@@ -260,7 +268,7 @@ fun SocialLinkPreviewCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (useFullWebPage) 360.dp else 240.dp)
+                        .height(if (useFullWebPage) 360.dp else 250.dp)
                         .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                         .background(Color.Black)
                         .testTag("social_link_embedded_player")
@@ -288,7 +296,27 @@ fun SocialLinkPreviewCard(
                                 settings.javaScriptCanOpenWindowsAutomatically = true
                                 settings.userAgentString =
                                     "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-                                webChromeClient = WebChromeClient()
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                        webLoadProgress = newProgress
+                                    }
+
+                                    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                                        if (view == null) {
+                                            callback?.onCustomViewHidden()
+                                            return
+                                        }
+                                        customViewCallback?.onCustomViewHidden()
+                                        customFullscreenView = view
+                                        customViewCallback = callback
+                                    }
+
+                                    override fun onHideCustomView() {
+                                        customFullscreenView = null
+                                        customViewCallback?.onCustomViewHidden()
+                                        customViewCallback = null
+                                    }
+                                }
                                 webViewClient = object : WebViewClient() {
                                     override fun shouldOverrideUrlLoading(
                                         view: WebView?,
@@ -336,6 +364,7 @@ fun SocialLinkPreviewCard(
                         update = { view ->
                             if (loadedTargetUrl != activeWebUrl) {
                                 embedNotice = null
+                                webLoadProgress = 0
                                 loadedTargetUrl = activeWebUrl
                                 loadSocialWebUrl(view, activeWebUrl)
                             }
@@ -343,11 +372,43 @@ fun SocialLinkPreviewCard(
                         modifier = Modifier.fillMaxSize()
                     )
 
+                    customFullscreenView?.let { fsView ->
+                        AndroidView(
+                            factory = { ctx ->
+                                FrameLayout(ctx).apply {
+                                    (fsView.parent as? ViewGroup)?.removeView(fsView)
+                                    addView(
+                                        fsView,
+                                        FrameLayout.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT
+                                        )
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black)
+                        )
+                    }
+
+                    if (webLoadProgress in 1..99) {
+                        LinearProgressIndicator(
+                            progress = { webLoadProgress / 100f },
+                            color = FuturisticCyan,
+                            trackColor = Color.Black.copy(alpha = 0.35f),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(3.dp)
+                        )
+                    }
+
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (embedPlayerUrl != null && safePageUrl != null) {
@@ -374,7 +435,48 @@ fun SocialLinkPreviewCard(
                         }
 
                         IconButton(
-                            onClick = { showEmbeddedPlayer = false },
+                            onClick = {
+                                embedNotice = null
+                                webLoadProgress = 0
+                                webViewRef?.let { loadSocialWebUrl(it, activeWebUrl) }
+                            },
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.72f))
+                                .minimumInteractiveComponentSize()
+                                .testTag("reload_social_embed_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Muat ulang tautan",
+                                tint = FuturisticCyan
+                            )
+                        }
+
+                        if (safeOriginalUrl != null) {
+                            IconButton(
+                                onClick = { ExternalLinkOpener.openExternalUrlWithToast(context, safeOriginalUrl) },
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.72f))
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("open_external_social_player_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = "Buka di browser atau aplikasi",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = {
+                                runCatching { customViewCallback?.onCustomViewHidden() }
+                                customViewCallback = null
+                                customFullscreenView = null
+                                showEmbeddedPlayer = false
+                            },
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.72f))
@@ -1294,12 +1396,10 @@ fun VideoClipPlayerPreview(
                 !overlayHook.isNullOrBlank() &&
                 currentPosMs in 0L..hookDurationMs
 
-            val hookTopPadding = if (
-                transitionStyle != VideoTransitionStyle.NONE || !selectedMusicTitle.isNullOrBlank()
-            ) {
-                84.dp
-            } else {
-                54.dp
+            val hookTopPadding = when {
+                transitionStyle != VideoTransitionStyle.NONE && !selectedMusicTitle.isNullOrBlank() -> 110.dp
+                transitionStyle != VideoTransitionStyle.NONE || !selectedMusicTitle.isNullOrBlank() -> 92.dp
+                else -> 58.dp
             }
 
             androidx.compose.animation.AnimatedVisibility(

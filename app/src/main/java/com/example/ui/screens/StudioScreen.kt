@@ -173,6 +173,7 @@ fun StudioScreen(
     onAspectRatioSelected: (AspectRatioPreset) -> Unit = {},
     onContainerFormatSelected: (ExportContainerFormat) -> Unit = {},
     onClearSelectedVideo: () -> Unit = {},
+    onClearStudioNotice: () -> Unit = {},
     onOpenClipEditor: () -> Unit = {},
     onOpenSubtitleStudio: () -> Unit = {},
     onOpenExportsGallery: () -> Unit = {},
@@ -611,8 +612,10 @@ fun StudioScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
@@ -624,8 +627,22 @@ fun StudioScreen(
                             Text(
                                 text = studioState.errorMessage,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.92f)
+                                color = Color.White.copy(alpha = 0.92f),
+                                modifier = Modifier.weight(1f)
                             )
+                            IconButton(
+                                onClick = onClearStudioNotice,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("dismiss_studio_notice_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Tutup pesan informasi",
+                                    tint = Color.White.copy(alpha = 0.78f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }

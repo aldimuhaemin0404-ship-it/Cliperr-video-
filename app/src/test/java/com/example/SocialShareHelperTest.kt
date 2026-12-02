@@ -3,6 +3,7 @@ package com.example
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.content.IntentCompat
 import androidx.test.core.app.ApplicationProvider
 import com.example.domain.model.AspectRatioPreset
 import com.example.domain.model.ClipSegment
@@ -69,7 +70,7 @@ class SocialShareHelperTest {
 
         assertEquals(Intent.ACTION_SEND, intent.action)
         assertEquals("video/mp4", intent.type)
-        assertEquals(shareUri, intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+        assertEquals(shareUri, IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
         assertEquals("Klip viral #Shorts", intent.getStringExtra(Intent.EXTRA_TEXT))
         assertEquals("com.zhiliaoapp.musically", intent.`package`)
         assertNotNull(intent.clipData)

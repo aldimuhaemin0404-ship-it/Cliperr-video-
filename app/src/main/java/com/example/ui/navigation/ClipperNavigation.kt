@@ -666,6 +666,7 @@ private fun AuthenticatedAiClipperContent(
                                     onAspectRatioSelected = viewModel::updateStudioAspectRatio,
                                     onContainerFormatSelected = viewModel::updateStudioContainerFormat,
                                     onClearSelectedVideo = viewModel::clearSelectedVideoForStudio,
+                                    onClearStudioNotice = viewModel::clearStudioError,
                                     onOpenClipEditor = {
                                         viewModel.prepareManualClipForExportSettings { segId ->
                                             navController.navigate("editor/$segId?tool=trim")
