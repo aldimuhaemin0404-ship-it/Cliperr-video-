@@ -1024,7 +1024,7 @@ class VideoMediaProcessor(private val context: Context) {
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
             if (outputFile.exists()) outputFile.delete()
-            throw lastException ?: t
+            throw lastException
         }
     }
 
@@ -1418,7 +1418,7 @@ class VideoMediaProcessor(private val context: Context) {
             mainHandler.post(runnable)
 
             continuation.invokeOnCancellation {
-                progressRunnable?.let { mainHandler.removeCallbacks(it) }
+                mainHandler.removeCallbacks(runnable)
                 transformer.cancel()
                 if (outputFile.exists()) outputFile.delete()
             }
@@ -2242,7 +2242,11 @@ class VideoMediaProcessor(private val context: Context) {
     ): Uri? = withContext(Dispatchers.IO) {
         if (bytes.isEmpty()) return@withContext null
         val cleanMime = mimeType.substringBefore(';').trim().ifBlank { "video/webm" }
-        val defaultExt = if (cleanMime.contains("mp4")) ".mp4" else ".webm"
+        val defaultExt = when {
+            cleanMime.contains("mp4") -> ".mp4"
+            cleanMime.contains("subrip") || cleanMime.contains("text/plain") -> ".srt"
+            else -> ".webm"
+        }
         val cleanName = rawFileName
             .replace(Regex("[^a-zA-Z0-9._\\-]"), "_")
             .take(48)

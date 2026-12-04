@@ -2041,7 +2041,7 @@ fun StudioSettingsDialog(
             ) {
                 Icon(Icons.Filled.Settings, contentDescription = null, tint = FuturisticCyan)
                 Text(
-                    text = "Pengaturan Studio V10",
+                    text = "Pengaturan Studio V12",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
             }
@@ -2151,7 +2151,7 @@ fun ProEditionCapabilitiesDialog(
             ) {
                 Icon(Icons.Filled.WorkspacePremium, contentDescription = null, tint = StudioGold)
                 Text(
-                    text = "ALDI AI CLIPPER • V10 FULL PRO",
+                    text = "ALDI AI CLIPPER • V12 PRO",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
             }
@@ -2210,7 +2210,7 @@ fun StudioHelpDialog(onDismiss: () -> Unit) {
             ) {
                 Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = null, tint = FuturisticCyan)
                 Text(
-                    text = "Panduan Cepat Studio V10",
+                    text = "Panduan Cepat Studio V12",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
             }

@@ -234,7 +234,6 @@ fun WebPortalScreen(
                         settings.apply {
                             javaScriptEnabled = true
                             domStorageEnabled = true
-                            databaseEnabled = false
                             cacheMode = WebSettings.LOAD_DEFAULT
                             allowFileAccess = false
                             allowContentAccess = true
@@ -247,6 +246,7 @@ fun WebPortalScreen(
                             @Suppress("DEPRECATION")
                             setGeolocationEnabled(false)
                             mediaPlaybackRequiresUserGesture = false
+                            javaScriptCanOpenWindowsAutomatically = true
                             useWideViewPort = true
                             loadWithOverviewMode = true
                             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -265,11 +265,18 @@ fun WebPortalScreen(
                                             rawFileName = fileName,
                                             mimeType = mimeType
                                         )
+                                        val isSrt = fileName.endsWith(".srt", ignoreCase = true) ||
+                                            mimeType.contains("subrip", ignoreCase = true) ||
+                                            mimeType.contains("text/plain", ignoreCase = true)
                                         onDownloadFeedback(
                                             if (saved != null) {
-                                                "Video Web Studio diunduh ke Downloads/AIClipper!"
+                                                if (isSrt) {
+                                                    "Subtitle .SRT disimpan ke Downloads/AIClipper!"
+                                                } else {
+                                                    "Video Web Studio diunduh ke Downloads/AIClipper!"
+                                                }
                                             } else {
-                                                "Unduhan video perlu dicoba ulang."
+                                                "Unduhan file perlu dicoba ulang."
                                             }
                                         )
                                     }

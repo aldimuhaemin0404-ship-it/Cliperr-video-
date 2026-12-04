@@ -288,9 +288,9 @@
     <string name="batch_cloud_mode_gemini">Cloud Gemini AI</string>
     <string name="batch_cloud_mode_webhook">Backend Webhook HTTPS</string>
 
-    <!-- V10 Full Pro Studio Dashboard -->
-    <string name="v10_studio_subtitle">Video Editing Studio • V10 FULL PRO</string>
-    <string name="v10_pro_edition_badge">Pro Edition</string>
+    <!-- V12 Pro Studio Dashboard -->
+    <string name="v10_studio_subtitle">Video Editing Studio • V12 PRO</string>
+    <string name="v10_pro_edition_badge">V12 Pro</string>
     <string name="v10_welcome_prefix">Selamat Datang di</string>
     <string name="v10_welcome_brand">ALDI AI CLIPPER</string>
     <string name="v10_welcome_tagline">Edit • Potong • Tambahkan Subtitle • Ekspor dengan Mudah</string>
@@ -317,7 +317,7 @@
     <string name="v10_export_video_cta">Ekspor Video</string>
     <string name="v10_features_title">Fitur Unggulan</string>
     <string name="v10_footer_ready">Siap digunakan!</string>
-    <string name="v10_footer_center">ALDI AI CLIPPER V10 FULL PRO  •  Editor Video Profesional di Android</string>
+    <string name="v10_footer_center">ALDI AI CLIPPER V12 PRO  •  Editor Video Profesional di Android</string>
     <string name="v10_nav_dashboard">Dashboard</string>
     <string name="v10_nav_clip_editor">Clip Editor</string>
     <string name="v10_nav_subtitle_studio">Subtitle Studio</string>

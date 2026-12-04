@@ -33,8 +33,8 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.filled.LocalFireDepartment
-import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueuePlayNext
 import androidx.compose.material.icons.filled.Star
@@ -493,7 +493,7 @@ fun ProjectsScreen(
                                         .testTag("merge_all_clips_transitions_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.MergeType,
+                                        imageVector = Icons.AutoMirrored.Filled.CallMerge,
                                         contentDescription = null,
                                         tint = FuturisticCyan,
                                         modifier = Modifier.size(18.dp)
